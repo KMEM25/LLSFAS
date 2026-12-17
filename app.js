@@ -286,7 +286,32 @@ async function loadPerformance(id, lineup, signal, report) {
   return readPerformance(id, lineup, signal, report);
 }
 
-function loadAudio(url, signal) {
+let soundtrackBlob;
+async function loadAudio(url, signal) {
+  // The immutable media URL includes its content hash. A complete response can
+  // satisfy later plays locally, unlike repeated media-element Range probes.
+  if (staticLibrary && url.startsWith(dataOrigin + "/api/mv-studio/media/") &&
+      /[/][a-f0-9]{32}[.](wav|ogg|mp3|m4a)$/.test(url)) {
+    const download = new AbortController();
+    const abort = () => download.abort();
+    const timeout = setTimeout(abort, 30000);
+    signal.addEventListener("abort", abort, {once:true});
+    try {
+      if (signal.aborted) throw signal.reason;
+      const response = await fetch(url, {signal:download.signal, cache:"force-cache"});
+      if (response.status === 200) {
+        const blob = await response.blob();
+        if (signal.aborted) throw signal.reason;
+        if (blob.size) url = soundtrackBlob = URL.createObjectURL(blob);
+      }
+    } catch (error) {
+      if (signal.aborted) throw error;
+      // Fall back to native streaming if the complete download stalls.
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
+    }
+  }
   return new Promise((resolve, reject) => {
     const finish = (error) => {
       clearTimeout(timeout);
@@ -378,10 +403,30 @@ function loadingProgress() {
   return { update, eventReceived, stop: () => clearInterval(timer) };
 }
 
-function setCover(image, id) {
+// Native lazy loading can eagerly request dozens of offscreen jackets per jump.
+function nearbyImages(root, margin) {
+  if (!window.IntersectionObserver) return null;
+  return new IntersectionObserver((entries, observer) => {
+    for (const {target, isIntersecting} of entries) {
+      if (!isIntersecting || !target.isConnected || !target.dataset.pendingSrc) continue;
+      target.src = target.dataset.pendingSrc;
+      delete target.dataset.pendingSrc;
+      observer.unobserve(target);
+    }
+  }, {root, rootMargin:margin});
+}
+const jackets = nearbyImages($("songs").parentElement, "95px 0px");
+const pickerIcons = nearbyImages($("picker-items"), "100px 0px");
+function imageSource(image, src, observer) {
+  if (!observer) { image.src = src; return; }
+  image.dataset.pendingSrc = src;
+  observer.observe(image);
+}
+
+function setCover(image, id, observer) {
   image.hidden = false;
   image.onerror = () => { image.hidden = true; };
-  image.src = dataUrl("/api/cover/" + id);
+  imageSource(image, dataUrl("/api/cover/" + id), observer);
 }
 
 function stopSongPreview() {
@@ -488,6 +533,7 @@ function renderSongs() {
   const sortTitles = new Intl.Collator(language, { sensitivity: "base", numeric: true });
   songs.sort((a, b) => (titleOrder ? 0 : a.group - b.group)
     || sortTitles.compare(localTitle(a), localTitle(b)) || a.id - b.id);
+  jackets?.disconnect();
   visibleSongs = songs;
   loopPad = songs.length > 1 ? 12 : 0;
   const cards = Array.from({length: songs.length + loopPad*2}, (_, row) => {
@@ -507,7 +553,7 @@ function renderSongs() {
     const image = new Image();
     image.alt = "";
     image.loading = "lazy";
-    setCover(image, item.id);
+    setCover(image, item.id, jackets);
     cover.append(image);
     const meta = document.createElement("span");
     meta.className = "song-meta";
@@ -550,6 +596,8 @@ function clearPlayback(keepScene = false) {
   setViewportFullscreen(false);
   if (!keepScene) {
     audio.removeAttribute("src");
+    if (soundtrackBlob) URL.revokeObjectURL(soundtrackBlob);
+    soundtrackBlob = undefined;
     audio.load();
     scene?.dispose();
     scene = undefined;
@@ -594,7 +642,7 @@ function updateSongHeading() {
   $("artist").textContent = `${artistLabel(song)} · ${tr("멤버 {n}인", {n: song.default.length})}`;
 }
 
-function iconImage(kind, item) {
+function iconImage(kind, item, observer) {
   const frame = document.createElement("span");
   frame.className = "icon-image";
   const fallback = document.createElement("span");
@@ -613,7 +661,7 @@ function iconImage(kind, item) {
     }
     image.hidden = true;
   };
-  image.src = dataUrl(item.icon || `/api/icon/${kind}/${item.id}${kind === "member" ? "?v=2" : ""}`);
+  imageSource(image, dataUrl(item.icon || `/api/icon/${kind}/${item.id}${kind === "member" ? "?v=2" : ""}`), observer);
   frame.append(fallback, image);
   return frame;
 }
@@ -782,6 +830,7 @@ function pickerItems() {
       && (!costumeOwners.size || costumeOwners.has(item.member))) : current.costumes;
   const filtered = choices.filter((item) => (!forMember || !memberGroupFilter || item.group === memberGroupFilter)
     && [item.name, localName(item), other ? localName(members.get(item.member)) : ""].join(" ").toLocaleLowerCase().includes(query));
+  pickerIcons?.disconnect();
   $("picker-items").replaceChildren(...filtered.map((item) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -791,7 +840,7 @@ function pickerItems() {
     button.style.setProperty("--member", forMember ? item.color : current.color);
     const label = document.createElement("span");
     label.textContent = localName(item);
-    button.append(iconImage(kind, item), label);
+    button.append(iconImage(kind, item, pickerIcons), label);
     if (other) {
       const owner = document.createElement("small");
       owner.textContent = localName(members.get(item.member));

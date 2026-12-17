@@ -1049,7 +1049,7 @@
 
     async function modelBytes(url, signal) {
       if (!localURL(url)) throw new Error("The preview asset address is invalid.");
-      const response = await fetch(url, { signal });
+      const response = await fetch(url, { signal, cache: staticLibrary ? "force-cache" : "default" });
       if (!response.ok) throw new Error("The preview asset is unavailable. Load it again.");
       const bytes = await response.arrayBuffer();
       if (!bytes.byteLength || bytes.byteLength > 96 * 1024 * 1024) throw new Error("The 3D preview asset is too large.");
