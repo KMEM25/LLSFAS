@@ -51,7 +51,7 @@ export function create(container,root,item) {
      if(item.changes || (index.members.length>=9 && (stage.lowMemory || matchMedia("(pointer: coarse)").matches)))stage.textureCap=512;
      observer=new ResizeObserver(resize);observer.observe(container);
      const substitutes=new Map(),cast=new Map();
-     stage.autoCamera=makeDirector(stage,start);
+     stage.autoCamera=makeDirector(stage,start,item);
      for(const source of [stage.lips,stage.subs]){
        const cache=source.chunks,url=cache.urlFor;
        if(typeof url==='function')cache.urlFor=i=>index.chunks.some(x=>Math.round(x.start/index.chunkSeconds)===i)?url(i):null;

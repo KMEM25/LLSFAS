@@ -266,7 +266,16 @@ export function prepareHands(rig,sub){
 }
 // Keep a stable shot while the cast moves. Only probe solid scenery at
 // intervals, not on every render or on every orbit-camera interaction.
-export function makeDirector(stage,start){
+import {shots} from './shots';
+export function makeDirector(stage,start,item){
+ const plan=shots[item.key];
+ const slotIds=item.default.map(s=>s.member-100000);
+ let frame=0;
+ // The April archive registers fixed MC01 and MC02 cameras. Convert
+ // position and Unity YXZ angles to Three space for selected group cuts.
+ const april=[[0,1.027,8.125,.782,180.397],[.023,1.147,4.746,3.326,180.131]];
+ const presetAim=new T.Vector3();
+ let preset=null;
  const cam=stage.camera, ray=new T.Raycaster(), up=new T.Vector3(0,1,0);
  const direction=new T.Vector3(), projected=new T.Vector3();
  let last=-Infinity,next=-Infinity,shot=-1,focus=null,angle=0,wide=false;
@@ -309,7 +318,17 @@ export function makeDirector(stage,start){
    if(!all.length)return;
    toward.copy(stage.audience).setY(0).normalize();
    side.crossVectors(up,toward);
-   const beat=Math.floor((t-start)/7);
+   const local=(t-start)*10;
+   if(plan){
+     while(frame>0 && local<plan[frame][0])frame--;
+     while(frame+1<plan.length && local>=plan[frame+1][0])frame++;
+   }
+   const cue=plan?.[frame],beat=cue?frame:Math.floor(local/70);
+   const kind=cue?cue[1]:(beat%3===1?1:0);
+   const pct=cue?T.MathUtils.smoothstep(local,cue[0],plan[frame+1]?.[0]??item.duration*10):0;
+   const drift=(beat%2?1:-1)*(pct-.5);
+   const close=kind===2;
+   const range=close?1.65-.17*pct:2.82-.27*pct;
    const inspect=t>=next || !broadcast && beat!==shot;
    if(inspect){
      next=t+.24;
@@ -345,20 +364,32 @@ export function makeDirector(stage,start){
      const cast=visible.length?visible:front;
      const cut=beat!==shot || !!focus && !cast.includes(focus);
      if(cut){wide=beat===shot;focus=null;shot=beat;}
-     const single=!broadcast && beat%3===1 && !wide;
+     preset=null;
+     if(kind===5 && !broadcast && !wide){
+       const pose=april[cast.length<=3?1:0];
+       eye.fromArray(pose);
+       const rad=Math.PI/180;
+       presetAim.set(0,0,-1).applyEuler(new T.Euler(-pose[3]*rad,(180-pose[4])*rad,0,"YXZ"));
+       const half=Math.tan(41.78*rad/2);
+       if(presetAim.dot(toward)<-.95 && !blocked(eye,target.copy(eye).addScaledVector(presetAim,pose[2]-.5)) &&
+          cast.every(m=>Math.abs(m.hips.x-eye.x)+.5<(eye.z-m.hips.z)*cam.aspect*half &&
+             (eye.z-m.hips.z)*half>1.14))preset=pose;
+       else wide=true;
+     }
+     const single=!broadcast && (kind===1 || kind===2) && !wide;
      if(single){
        const candidates=cast.slice().sort((a,b)=>score(b)-score(a));
        function score(m){
          const lip=stage.lips.sample(m.source??m.cid,t);
-         return (m===focus?20:0)+(lip?.some((x,i)=>i<5 && x>.2)?2:0)
+         return (m.cid===slotIds[cue?.[2]-1]?12:0)+(m===focus?20:0)+(lip?.some((x,i)=>i<5 && x>.2)?2:0)
            +m.hips.dot(toward)-Math.abs(m.hips.dot(side))*.25;
        }
        let found=false;
        for(const m of candidates){
          if(focus && focus!==m)continue;
-         target.copy(m.hips);target.y+=.38;
+         target.copy(m.hips);target.y+=close ? .48:.26;
          for(const a of focus?[angle]:[0,-.32,.32]){
-           view(target,2.35,a,.18);
+           view(target,range,a+drift*.13,.12);
            if(!clear(m,eye,all) || blocked(eye,target) ||
               blocked(eye,projected.copy(target).addScaledVector(up,.23)))continue;
            focus=m;angle=a;found=true;break;
@@ -371,35 +402,43 @@ export function makeDirector(stage,start){
      }else focus=null;
      if(!focus){
        let lo=Infinity,hi=-Infinity,near=-Infinity,far=Infinity,y=0;
-       for(const m of cast){
+       const pair=kind===3 && !wide?cast.filter(m=>m.cid===slotIds[cue[2]-1] || m.cid===slotIds[cue[3]-1]):[];
+       const subjects=pair.length===2?pair:cast;
+       for(const m of subjects){
          const x=m.hips.dot(side),z=m.hips.dot(toward);
          lo=Math.min(lo,x);hi=Math.max(hi,x);near=Math.max(near,z);far=Math.min(far,z);y+=m.hips.y;
        }
        const p=side.clone().multiplyScalar((lo+hi)/2).addScaledVector(toward,(near+far)/2);
-       p.y=y/cast.length+.06;
-       const d=(near-far)/2+Math.max(3.95,((hi-lo)/2+.92)/(.31*Math.max(.5,cam.aspect)));
+       p.y=y/subjects.length+(pair.length===2 ? .24:.06);
+       const d=(near-far)/2+Math.max(pair.length===2 ? 2.85 : 3.95,((hi-lo)/2+.92)/(.31*Math.max(.5,cam.aspect)));
        goal.copy(p);desired=d;
        if(jump || cut || !distance){center.copy(p);distance=d;}
        angle=0;
        for(const pan of [0,-.14,.14]){
-         if(!blocked(view(center,distance,pan,distance*.16),center)){angle=pan;break;}
+         view(center,distance,pan,distance*.16);
+         if(!blocked(eye,center) && (pair.length!==2 || pair.every(m=>clear(m,eye,all)))){angle=pan;break;}
+         if(pan===.14 && pair.length===2){wide=true;next=t;}
        }
      }
    }
    if(broadcast && !rescue)return;
-   if(focus){
-     target.copy(focus.hips);target.y+=.38;
-     view(target,2.35,angle,.18);
+   if(preset){
+     eye.fromArray(preset);target.copy(eye).addScaledVector(presetAim,preset[2]);
+   }else if(focus){
+     target.copy(focus.hips);target.y+=close ? .48 : .26;
+     view(target,range,angle+drift*.13,.12);
    }else{
      const blend=1-Math.exp(-Math.max(0,dt)*6);
      center.lerp(goal,blend);
      distance+=(desired-distance)*(desired>distance?1-Math.exp(-Math.max(0,dt)*12):blend);
      target.copy(center);
-     view(target,distance,angle,distance*.16);
+     const crane=kind===4;
+     const pull=distance*(1+(crane ? .18:.06)*(1-pct));
+     view(target,pull,angle+drift*.13,pull*(crane ? .38-.25*pct:.14));
    }
    cam.up.copy(up);cam.position.copy(eye);cam.lookAt(target);
    stage.controls.target.copy(target);
-   cam.fov=36;cam.updateProjectionMatrix();
+   cam.fov=preset?41.78:36;cam.updateProjectionMatrix();
  }
  return direct;
 }
