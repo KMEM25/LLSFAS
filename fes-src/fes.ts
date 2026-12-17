@@ -2,6 +2,32 @@ import * as T from '@reader/node_modules/three/build/three.module.js';
 import {LiveStage} from '@reader/src/live/LiveStage.ts';
 import {ChunkStore} from '@reader/src/live/motion.ts';
 import {bridge,makeDirector,prepareHands} from './fbridge';
+// Keep the lowest toe above the stage for native rigs. Undo the offset
+// before the next authored pose so seeking and paused frames cannot drift.
+function nativePose(rig) {
+ const skirt=skirtPose(rig), release=rig.release, toes=[];
+ const model=rig.model, local=new T.Vector3(), rest=new T.Vector3();
+ model.traverse(n=>{if(n.isBone && /_[LR]ToeBase$/.test(n.name))toes.push(n)});
+ let moved=false;
+ rig.release=()=>{
+   if(moved){model.position.copy(rest);model.updateMatrix();moved=false}
+   release?.();
+ };
+ return ()=>{
+   if(toes.length===2 && model.parent){
+     const y=Math.min(toes[0].getWorldPosition(local).y,toes[1].getWorldPosition(local).y);
+     if(y<-.002 && y>-.12){
+       rest.copy(model.position);
+       model.getWorldPosition(local);
+       local.y-=y*T.MathUtils.smoothstep(-y,.002,.012);
+       model.position.copy(model.parent.worldToLocal(local));
+       model.updateMatrix();
+       moved=true;
+     }
+   }
+   skirt?.();
+ };
+}
 // Recorded joint tracks can omit the skirt chains. Swing their roots in
 // pelvis space, preserving segment lengths and the authored pleats on seek.
 function skirtPose(rig) {
@@ -62,7 +88,8 @@ function skirtPose(rig) {
      // Keep the hem against the thigh during the descent. A sideways
      // step opens the side panel without lifting the whole front.
      const bend=Math.atan2(Math.max(0,dir.z),Math.max(.05,-dir.y));
-     l.lift=Math.min(1.56,Math.max(0,bend-.14)*(1+.36*T.MathUtils.smoothstep(bend,.68,1.33)));
+     // Ease the front panel into a high kick; the hem joint adds the remaining curl.
+     l.lift=Math.min(1.44,Math.max(0,bend-.14)*(1+.22*T.MathUtils.smoothstep(bend,.68,1.33)));
      // Share lift across the front only when the raised knee crosses
      // the midline. Otherwise let the opposite pleats stay down.
      l.cross=T.MathUtils.smoothstep(dir.x*(l===legs[0]?1:-1),.03,.25);
@@ -71,7 +98,8 @@ function skirtPose(rig) {
    const peak=Math.max(legs[0].lift,legs[1].lift);
    for(const p of panels){
      const sign=p.side==='L'?1:-1,l=legs[sign===1?0:1];
-     const shared=.40+(.48+.10*Math.max(legs[0].cross,legs[1].cross))*T.MathUtils.smoothstep(peak,.58,1.38);
+     const cross=Math.max(legs[0].cross,legs[1].cross);
+     const shared=.31+(.34+.33*cross)*T.MathUtils.smoothstep(peak,.58,1.38);
      const lift=p.side?Math.max(l.lift,peak*shared):peak;
      const pitch=lift*(1-.57*p.outer)*(1-.18*p.lengthBias);
      if(p.hem){
@@ -159,7 +187,7 @@ export function create(container,root,item) {
        const sub=substitutes.get(cid);
        window.HasunosoraRig.shareSkins(sub?.model || rig.model);
        prepareHands(rig,sub);
-       if(!sub)rig.skirtPose=skirtPose(rig);
+       if(!sub)rig.skirtPose=nativePose(rig);
        if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls)}catch(e){rigError=e;throw e}}
      };
      stage.setCast(cast);

@@ -479,7 +479,9 @@
     return time=>{
       sway(time);
       if(toes[0].from!==toes[0].to){
-      const lift=T.MathUtils.clamp(lowest("from")-lowest("to"),-.085,.085);
+      // Preserve the source jump, but do not transfer a buried toe to the guest rig.
+      const sourceY=lowest("from"), targetY=lowest("to");
+      const lift=T.MathUtils.clamp(Math.max(sourceY,0)-targetY,-.085,.085);
       hip.getWorldPosition(v);v.y+=lift;
       hip.position.copy(hip.parent.worldToLocal(v));
       }
@@ -526,7 +528,8 @@
         const local=Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span));
         const raised=c.dir.angleTo(gravity);
         elevation=Math.max(elevation,raised);
-        bend=Math.max(bend,Math.min(local,raised));
+        c.bend=Math.min(local,raised);
+        bend=Math.max(bend,c.bend);
       }
       // With planted legs, let the free fabric hang below the waistband.
       const drape=(1-T.MathUtils.smoothstep(elevation,.58,1.04))*
@@ -535,6 +538,12 @@
       const mix=T.MathUtils.smoothstep(bend,.48,1.15);
       const doubleBend=T.MathUtils.smoothstep(Math.min(capsules[0].forward,capsules[2].forward),.17,.30);
       const angle=Math.min(1.49,Math.max(0,bend-.06)*1.18)-.21*doubleBend;
+      // On a one-legged kick keep the opposite side down unless the knee
+      // crosses the centre line. The front centre stays clear of either leg.
+      const leftLift=capsules[0],rightLift=capsules[2];
+      const share=T.MathUtils.smoothstep(Math.max(-leftLift.side,rightLift.side),.03,.19);
+      const bias=(1-share)*.65*(T.MathUtils.smoothstep(leftLift.bend,.48,1.15)
+        -T.MathUtils.smoothstep(rightLift.bend,.48,1.15));
       const cos=Math.cos(angle),sin=Math.sin(angle);
       for(const {attr,verts,back,fitted,seams} of panels){
         for(let index=0;index<verts.length;index++){
@@ -606,7 +615,8 @@
             const drop=(.37*Math.max(0,depth-.055)-crease)*sin
               +doubleBend*Math.min(.043,Math.max(0,depth-.09)*.36);
             tmp.addScaledVector(down,drop).addScaledVector(front,-drop*.24);
-            v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap);
+            const sideWeight=1+Math.min(0,bias*verts[index].lateral);
+            v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap*sideWeight);
           }
           // Preserve the authored skinning when the pelvis tips over planted legs.
           if(drape)v.lerp(p,drape);

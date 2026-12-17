@@ -1281,7 +1281,9 @@
         await global.ViewerMotionTimeline?.loadUnityEuler?.(source);
         const targets = new Map();
         gltf.scene.traverse(node => {
-          if (node.isBone) targets.set(node.userData.originalName || node.name, node.name);
+          // Move and Hips_Position carry travel and jumps but have no skin weights.
+          const name = node.userData.originalName || node.name;
+          if (node.isBone || /^(Character|Reference|Move|Hips_Position)$/.test(name)) targets.set(name, node.name);
         });
         const names = new Map();
         source.scene.traverse(node => {
@@ -1572,6 +1574,7 @@
           // The hidden donor provides motion only. The visible rig solves its own hair and cloth.
           record.physics = entry.spec.hasu ? null : global.MVStudioPhysics?.create(record.root, entry.spec.rig?.physics,
             entry.spec.motion?.physics ?? project?.motionPhysics);
+          if (entry.group === actors && !entry.spec.sifacMotionSource) record.contact=floorContact(record.root);
           if (!entry.spec.hasu && entry.group === actors) record.kneeGuard=kneeClearance(record.root);
           record.constraints = global.ViewerConstraints?.create(record.root, entry.spec.rig?.constraints);
           record.memberShadow = await global.MVStudioMemberShadow?.apply(T, record.root, gltf.parser, memberShadows);
@@ -2392,6 +2395,108 @@
       }
     }
 
+    // Preserve authored jumps and root travel. Only solve a leg whose sole
+    // crosses the stage plane, keeping the other leg and foot rotation intact.
+    function floorContact(root) {
+      const bones = new Map();
+      root.traverse(n => {
+        if (n.isBone) bones.set(n.userData.originalName || n.name.replace(/__\d+$/, ""), n);
+      });
+      const hips = bones.get("Hips");
+      const legs = ["Left","Right"].map(side => ({
+        thigh:bones.get(side+"UpLeg"), knee:bones.get(side+"Leg"),
+        foot:bones.get(side+"Foot"), toe:bones.get(side+"ToeBase"),
+        rest:[new T.Quaternion(),new T.Quaternion(),new T.Quaternion()],active:false
+      }));
+      if (!hips || legs.some(l => !l.thigh || !l.knee || !l.foot || !l.toe ||
+          l.thigh.parent !== hips || l.knee.parent !== l.thigh || l.foot.parent !== l.knee)) return;
+      const vec = () => new T.Vector3();
+      const a=vec(), b=vec(), c=vec(), d=vec(), axis=vec(), pole=vec(), forward=vec();
+      const q=new T.Quaternion(), parent=new T.Quaternion(), footQ=new T.Quaternion();
+      function aim(node, oldDir, newDir) {
+        node.parent.getWorldQuaternion(parent).invert();
+        q.setFromUnitVectors(oldDir.normalize().applyQuaternion(parent),newDir.normalize().applyQuaternion(parent));
+        node.quaternion.premultiply(q);
+      }
+      return {
+        restore() {
+          for (const l of legs) if (l.active) {
+            l.thigh.quaternion.copy(l.rest[0]);
+            l.knee.quaternion.copy(l.rest[1]);
+            l.foot.quaternion.copy(l.rest[2]);
+            l.active=false;
+          }
+        },
+        apply() {
+          for (const l of legs) {
+            l.toe.updateWorldMatrix(true,false);
+            c.setFromMatrixPosition(l.foot.matrixWorld);
+            d.setFromMatrixPosition(l.toe.matrixWorld);
+            b.setFromMatrixPosition(l.knee.matrixWorld);
+            const penetration=Math.max(-d.y,.045-c.y);
+            const depth=Math.max(penetration,.044-b.y);
+            if (depth<=.002) continue;
+            a.setFromMatrixPosition(l.thigh.matrixWorld);
+            if (a.y<=0) continue;
+            const upper=a.distanceTo(b), lower=b.distanceTo(c);
+            if (upper<.1 || lower<.1) continue;
+            l.rest[0].copy(l.thigh.quaternion);
+            l.rest[1].copy(l.knee.quaternion);
+            l.rest[2].copy(l.foot.quaternion);
+            l.active=true;
+            l.foot.getWorldQuaternion(footQ);
+            forward.set(0,0,1).transformDirection(hips.matrixWorld);
+            forward.y=0;
+            forward.normalize();
+            d.copy(c);
+            d.y+=Math.max(0,penetration);
+            // A kneeling shin folds back along the floor.
+            const kneel=(1-T.MathUtils.smoothstep(b.y,.04,.2))*T.MathUtils.smoothstep(depth,.035,.22);
+            d.addScaledVector(forward,-kneel*lower);
+            axis.subVectors(d,a);
+            const distance=T.MathUtils.clamp(axis.length(),Math.abs(upper-lower)+.0001,upper+lower-.0001);
+            axis.normalize();
+            d.copy(a).addScaledVector(axis,distance);
+            pole.subVectors(b,a);
+            pole.addScaledVector(axis,-pole.dot(axis));
+            if (pole.lengthSq()<.0001 || pole.dot(forward)<0) pole.copy(forward);
+            pole.lerp(forward,kneel);
+            pole.addScaledVector(axis,-pole.dot(axis)).normalize();
+            const along=(upper*upper-lower*lower+distance*distance)/(2*distance);
+            pole.multiplyScalar(Math.sqrt(Math.max(0,upper*upper-along*along))).addScaledVector(axis,along);
+            // At a low kneel the two-link solution can put the knee below
+            // the plane. Slide it forward and let the ankle slide with it.
+            const kneeY=a.y+pole.y;
+            if (kneeY<.044 && a.y>.065) {
+              const height=.044-a.y;
+              const reach=Math.sqrt(Math.max(0,upper*upper-height*height));
+              axis.copy(pole).setY(0);
+              if (axis.lengthSq()<.0001) axis.copy(forward);
+              axis.normalize().lerp(forward,T.MathUtils.smoothstep(.044-kneeY,0,.075));
+              axis.normalize().multiplyScalar(reach).setY(height);
+              const shinY=T.MathUtils.clamp(d.y-.044,-lower,lower);
+              d.sub(a).sub(pole).setY(0).normalize()
+                .multiplyScalar(Math.sqrt(Math.max(0,lower*lower-shinY*shinY))).setY(shinY)
+                .add(a).add(axis);
+              pole.copy(axis);
+            }
+            aim(l.thigh,b.sub(a),pole);
+            l.foot.updateWorldMatrix(true,false);
+            b.setFromMatrixPosition(l.knee.matrixWorld);
+            aim(l.knee,c.setFromMatrixPosition(l.foot.matrixWorld).sub(b),d.sub(b));
+            l.knee.getWorldQuaternion(parent).invert();
+            l.foot.quaternion.copy(parent.multiply(footQ));
+            // Fade in around contact to avoid a knee pop at a straight leg.
+            const retain=1-T.MathUtils.smoothstep(depth,.002,.028)*T.MathUtils.smoothstep(a.y,0,.065);
+            if (retain>0) {
+              l.thigh.quaternion.slerp(l.rest[0],retain);
+              l.knee.quaternion.slerp(l.rest[1],retain);
+              l.foot.quaternion.slerp(l.rest[2],retain);
+            }
+          }
+        }
+      };
+    }
     // Native SIFAS rigs use +X up and +Z forward in pelvis space.
     // Apply only the missing front clearance, without feeding it back
     // into the next simulation step or changing any bone lengths.
@@ -2430,6 +2535,9 @@
           for (const l of legs) {
             v.copy(l.knee.position).applyQuaternion(l.top.quaternion);
             l.bend=Math.min(v.angleTo(gravity), Math.atan2(Math.max(0,v.z),Math.max(.015,-v.x)));
+            l.knee.updateWorldMatrix(true,false);
+            const grounded=1-T.MathUtils.smoothstep(l.knee.matrixWorld.elements[13],.055,.18);
+            l.bend+=grounded*.43*T.MathUtils.smoothstep(l.bend,.1,.55)*(1-T.MathUtils.smoothstep(l.bend,.75,1.2));
           }
           const peak=Math.max(legs[0].bend,legs[1].bend);
           if (peak<.52) return;
@@ -2450,7 +2558,7 @@
     }
     function playbackFrame(time, frameTimestamp, deferDraw = false) {
       if (disposed) return;
-      for (const r of records) r.kneeGuard?.restore();
+      for (const r of records) { r.kneeGuard?.restore(); r.contact?.restore(); }
       // A continuing playback frame follows the frame evaluated before it.
       const continuing = Number.isFinite(frameTimestamp) && Number.isFinite(time) && time > currentTime + 1e-9;
       captureFocusLag(continuing);
@@ -2560,6 +2668,7 @@
       // hook, whose job reads them as the parents of their swing chains.
       for (const record of records) record.constraints?.apply(record.physics?.simulatedPose?.() || null,
         () => record.motion?.animatedProperties?.(currentTime));
+      for (const r of records) r.contact?.apply();
       // Native performers look at the other actor's animated Eye_Root, so
       // prepare every actor at this timestamp before resolving any gaze.
       const targets = gazeContext();
