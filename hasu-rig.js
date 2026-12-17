@@ -249,15 +249,47 @@
     });
     const center=drivers[0].pivot.clone().lerp(drivers[1].pivot,.5);
     const down=drivers[0].rest.clone().add(drivers[1].rest).normalize();
+    // Map the skirt to eight virtual SwingBone panels. In the game's
+    // local frame -X points down the panel and +Z points away from the legs.
+    const safe=window.ViewerGamePhysics?.reference.safeCorrect;
+    const up=down.clone().negate();
+    const left=drivers[0].pivot.clone().sub(center);
+    left.addScaledVector(up,-left.dot(up)).normalize();
+    const front=left.clone().cross(up).normalize();
+    const length=drivers[0].rest.length();
+    const sectors=Array.from({length:8},(_,i)=>{
+      const out=front.clone().multiplyScalar(Math.cos(i*Math.PI/4)).addScaledVector(left,Math.sin(i*Math.PI/4));
+      const basis=new T.Matrix4().makeBasis(up,out.clone().cross(up),out);
+      const state={hasTrans:true,skirtSafeEnable:true,skirtData:[7,1,1,1,3,2,2,2][i],
+        skirtLimitDotMin:-.975,skirtLimitDotMax:0,skirtRotDegMax:30,
+        kneeSpaceOffsetFront:.02,kneeSpaceOffsetOther:.04,kneeSpaceOffsetForce:.2,
+        parentForward:out.toArray(),parentMatrix:basis.toArray(),pivot:[0,0,0],
+        boneAxis:down.toArray(),length};
+      return {state,out,limit:0};
+    });
+    const knees=drivers.map(()=>[0,0,0]);
+    function updateLimits(){
+      if(!safe)return;
+      drivers.forEach((d,j)=>tmp.copy(d.rest).add(d.move).normalize().negate().toArray(knees[j]));
+      for(const panel of sectors){
+        const s=panel.state;
+        s.childPosition=tmp.copy(down).multiplyScalar(length).toArray();
+        s.rotation=[0,0,0,1];
+        panel.limit=safe(s,knees[0],knees[1],false,window.ViewerGamePhysicsMath,T)
+          ?Math.max(0,tmp.fromArray(s.childPosition).dot(panel.out)):0;
+      }
+    }
     const panels=[],hair=[];
     const head=pairs.get("Head")?.to;
     const lastQ=new T.Quaternion(),relative=new T.Quaternion(),worldQ=new T.Quaternion();
     const swing=V(),axis=V(),turn=new T.Quaternion();
     let lastTime;
     model.traverse(n=>{
-      if(head && /_SP_.*Hair.*_01$/i.test(n.name) && !/Hair.*_\d+_\d+_01$/i.test(n.name)){
+      const name=n.userData.originalName||n.name.replace(/__\d+$/,"");
+      const root=/_SP_.*Hair.*_01$/i.test(name)||/Hair[A-Z]1_Dyna$/.test(name);
+      if(head && root && !/_SP_.*Hair/i.test(n.parent?.name||"")){
         const local=n.getWorldQuaternion(new T.Quaternion()).invert().multiply(head.getWorldQuaternion(new T.Quaternion()));
-        hair.push({n,local,rest:n.quaternion.clone()});
+        hair.push({n,local,rest:n.quaternion.clone(),gain:/Front|Bangs/i.test(name)?.38:.82});
       }
     });
     function sway(t){
@@ -274,7 +306,7 @@
       const angle=swing.length();
       for(const h of hair){
         axis.copy(swing).normalize().applyQuaternion(h.local);
-        h.n.quaternion.copy(h.rest).multiply(turn.setFromAxisAngle(axis,angle));
+        h.n.quaternion.copy(h.rest).multiply(turn.setFromAxisAngle(axis,angle*h.gain));
       }
     }
     model.traverse(mesh=>{
@@ -294,7 +326,10 @@
         if(depth<=0)continue;
         radial.addScaledVector(down,-depth).normalize();
         const ratio=depth/drivers[0].rest.length();
-        verts.push({i,p,radial,w:w*T.MathUtils.smoothstep(depth,0,.14),thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
+        const sector=(Math.atan2(radial.dot(left),radial.dot(front))*4/Math.PI+8)%8;
+        const a=Math.floor(sector);
+        const room=Math.max(0,radial.dot(p)-radial.dot(center)-.095);
+        verts.push({i,p,radial,room,a,b:(a+1)%8,f:sector-a,w:w*T.MathUtils.smoothstep(depth,0,.14),thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
       }
       if(!verts.length)return;
       const attr=position.clone();
@@ -322,6 +357,7 @@
         point(d.knee.to,d.move).sub(d.pivot).sub(d.rest);
         point(d.foot.to,d.shin).sub(d.pivot).sub(d.ankle).sub(d.move);
       }
+      updateLimits();
       for(let j=0;j<capsules.length;j++){
         const cap=capsules[j];
         if(j%2)cap.a.copy(capsules[j-1].b);
@@ -330,7 +366,7 @@
         cap.inv=1/Math.max(1e-6,cap.dir.lengthSq());
       }
       for(const {attr,verts,back} of panels){
-        for(const {i,p,radial,w,thigh,shin} of verts){
+        for(const {i,p,radial,w,thigh,shin,a,b,f,room} of verts){
           let total=0, maximum=0;
           offset.setScalar(0);
           for(const d of drivers){
@@ -348,6 +384,10 @@
           const rise=offset.dot(down);
           if(rise<0)offset.addScaledVector(down,-.55*rise);
           v.copy(p).addScaledVector(offset,total>0?w*.85*maximum/total:0);
+          // Enforce the knee clearance only where the existing drape falls short.
+          const minimum=(sectors[a].limit*(1-f)+sectors[b].limit*f)*thigh-room;
+          const gap=minimum-tmp.subVectors(v,p).dot(radial);
+          if(gap>0)v.addScaledVector(radial,w*Math.min(.08,gap));
           // Project the moving panel outside the thigh and shin capsules.
           for(const cap of capsules){
             tmp.subVectors(v,cap.a);
