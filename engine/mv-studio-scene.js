@@ -2529,28 +2529,31 @@
           }
         },
         apply(){
-          // A tilted pelvis alone must not trigger the raised-knee guard.
+          // Measure the leg against gravity, allowing the panel to hang vertically on a bow.
           hip.updateWorldMatrix(true,false);
           gravity.set(0,-1,0).transformDirection(inverseHip.copy(hip.matrixWorld).invert());
+          const tilt=Math.atan2(Math.max(0,gravity.z),Math.max(.015,-gravity.x));
           for (const l of legs) {
             v.copy(l.knee.position).applyQuaternion(l.top.quaternion);
-            l.bend=Math.min(v.angleTo(gravity), Math.atan2(Math.max(0,v.z),Math.max(.015,-v.x)));
+            const relative=Math.atan2(Math.max(0,v.z),Math.max(.015,-v.x));
+            l.bend=Math.min(relative,v.angleTo(gravity)+tilt);
             l.knee.updateWorldMatrix(true,false);
             const grounded=1-T.MathUtils.smoothstep(l.knee.matrixWorld.elements[13],.055,.18);
             l.bend+=grounded*.43*T.MathUtils.smoothstep(l.bend,.1,.55)*(1-T.MathUtils.smoothstep(l.bend,.75,1.2));
           }
           const peak=Math.max(legs[0].bend,legs[1].bend);
-          if (peak<.52) return;
+          if (peak<.3) return;
+          const bow=T.MathUtils.smoothstep(gravity.z,.2,.65);
           for (const p of panels) {
             const bend=p.leg<0?peak:legs[p.leg].bend;
-            if (bend<=.52) continue;
+            if (bend<=.3) continue;
             v.set(1,0,0).applyQuaternion(p.joint.quaternion).applyQuaternion(p.node.quaternion);
             const current=Math.atan2(v.z,-v.x);
-            const need=Math.min(1.46,bend-.17)*p.weight-current;
+            const need=Math.min(1.46,bend-.17+.12*bow)*(p.weight+(1-p.weight)*.78*bow)-current;
             if (need<=0) continue;
             p.rest.copy(p.node.quaternion);
             p.active=true;
-            const delta=Math.min(1.35,need)*T.MathUtils.smoothstep(bend,.52,1.1);
+            const delta=Math.min(1.35,need)*T.MathUtils.smoothstep(bend,.3,.78);
             p.node.quaternion.premultiply(turn.setFromAxisAngle(upAxis,delta));
           }
         }
