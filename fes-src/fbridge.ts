@@ -329,6 +329,16 @@ export function makeDirector(stage,start,item){
    const kind=cue?cue[1]:(beat%3===1?1:0);
    const pct=cue?T.MathUtils.smoothstep(local,cue[0],plan[frame+1]?.[0]??item.duration*10):0;
    const drift=(beat%2?1:-1)*(pct-.5);
+   // Keep the venue in frame when performers leave through the wings.
+   if(!broadcast && kind===6){
+     target.set(0,1.05,0);
+     view(target,Math.max(9,5.25/(.31*cam.aspect)),0,1.1);
+     cam.up.copy(up);cam.position.copy(eye);cam.lookAt(target);
+     stage.controls.target.copy(target);
+     cam.fov=36;cam.updateProjectionMatrix();
+     shot=beat;focus=tracking=preset=null;wide=false;
+     return;
+   }
    const close=kind===2;
    const range=close?2.1-.07*pct:2.95-.10*pct;
    const inspect=t>=next || !broadcast && beat!==shot;

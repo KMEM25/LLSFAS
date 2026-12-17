@@ -443,7 +443,7 @@
         const weights=[T.MathUtils.smoothstep(side,-.85,.1),T.MathUtils.smoothstep(-side,-.85,.1)];
         const radius=radial.dot(p)-radial.dot(center);
         const lateral=radial.dot(left), facing=radial.dot(front);
-        verts.push({pivotZ:radial.dot(front)*.076,wrap:T.MathUtils.smoothstep(facing,-.65,.30),i,p,radial,weights,lateral,facing,depth,radius,room,a,b:(a+1)%8,f:sector-a,w,thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
+        verts.push({pivotZ:radial.dot(front)*.076,wrap:T.MathUtils.smoothstep(facing,-.65,.17),i,p,radial,weights,lateral,facing,depth,radius,room,a,b:(a+1)%8,f:sector-a,w,thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
       }
       if(!verts.length)return;
       const attr=position.clone();
@@ -580,7 +580,9 @@
               .addScaledVector(front,dy*sin+dz*(cos-1));
             // Let the distal edge bend back toward the knee while keeping
             // clearance at the hip crease.
-            const drop=.37*Math.max(0,depth-.055)*sin;
+            // Keep the upper side seam above the thigh on a deep kneel.
+            const crease=.035*(1-T.MathUtils.smoothstep(depth,.04,.17));
+            const drop=(.37*Math.max(0,depth-.055)-crease)*sin;
             tmp.addScaledVector(down,drop).addScaledVector(front,-drop*.24);
             v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap);
           }
