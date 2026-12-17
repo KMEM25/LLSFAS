@@ -136,6 +136,7 @@ export function bridge(rig,model,controls){
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     
 
+    const fingers=window.HasunosoraRig.fingerMotion(T,byName);
     const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName);
     const update = (time,mouth) => {
       sourceRoot.updateWorldMatrix(true, true);
@@ -153,6 +154,7 @@ export function bridge(rig,model,controls){
         to.quaternion.copy(parent.multiply(rotation)).normalize();
       }
 
+      fingers();
       solveLegs(time);
       const blink=Math.max(0,1-Math.abs((time%3.87)-2.1)/.09);
       channels.forEach((list,i)=>{for(const [weights,j] of list)if(weights)weights[j]=i===6?blink:mouth[i]});

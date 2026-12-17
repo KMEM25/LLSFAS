@@ -43,7 +43,7 @@ export function create(container,root,item) {
      store=new ChunkStore(base,index);store.prefetch(start);
      stage=new LiveStage(container,store,index,root,base);stage.useAstc=false;
      if(!stage.textureCap && index.members.length>=5)stage.textureCap=1024;
-     if(item.changes)stage.textureCap=512;
+     if(item.changes || (index.members.length>=9 && (stage.lowMemory || matchMedia("(pointer: coarse)").matches)))stage.textureCap=512;
      observer=new ResizeObserver(()=>stage?.resize());observer.observe(container);
      const substitutes=new Map(),cast=new Map();
      stage.autoCamera=t=>autoCamera(stage,t-start);

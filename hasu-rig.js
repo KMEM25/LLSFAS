@@ -323,22 +323,40 @@
         if(w<.001)continue;
         const p=V().fromBufferAttribute(position,i).applyMatrix4(bind);
         const radial=p.clone().sub(center),depth=radial.dot(down);
-        if(depth<=0)continue;
+        if(depth<=-.045)continue;
         radial.addScaledVector(down,-depth).normalize();
-        const ratio=depth/drivers[0].rest.length();
+        const ratio=Math.max(0,depth)/drivers[0].rest.length();
         const sector=(Math.atan2(radial.dot(left),radial.dot(front))*4/Math.PI+8)%8;
         const a=Math.floor(sector);
         const room=Math.max(0,radial.dot(p)-radial.dot(center)-.095);
-        verts.push({i,p,radial,room,a,b:(a+1)%8,f:sector-a,w:w*T.MathUtils.smoothstep(depth,0,.14),thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
+        const side=left.dot(radial);
+        const weights=[T.MathUtils.smoothstep(side,-.85,.1),T.MathUtils.smoothstep(-side,-.85,.1)];
+        const radius=radial.dot(p)-radial.dot(center);
+        const lateral=radial.dot(left), facing=radial.dot(front);
+        verts.push({i,p,radial,weights,lateral,facing,depth,radius,room,a,b:(a+1)%8,f:sector-a,w,thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
       }
       if(!verts.length)return;
       const attr=position.clone();
+      attr.setUsage?.(T.DynamicDrawUsage);
       mesh.geometry.setAttribute("position",attr);
-      panels.push({attr,verts,back});
+      const fitted=verts.every(v=>v.depth<.16 || v.radius<.245);
+      for(const v of verts)v.w*=fitted?T.MathUtils.smoothstep(v.depth,-.045,.065):T.MathUtils.smoothstep(v.depth,0,.14);
+      if(fitted)for(const v of verts){
+        v.frontW=T.MathUtils.smoothstep(v.facing,-.8,.35);
+        v.backW=T.MathUtils.smoothstep(-v.facing,-.8,.35);
+        v.leftW=T.MathUtils.smoothstep(v.lateral,-.8,.35);
+        v.rightW=T.MathUtils.smoothstep(-v.lateral,-.8,.35);
+      }
+      panels.push({attr,verts,back,fitted});
     });
     const v=V(),delta=V(),offset=V(),tmp=V();
     const toes=legs.map(l=>l[3]||l[2]);
     const lowest=key=>Math.min(...toes.map(pair=>pair[key].getWorldPosition(tmp).y));
+    // Skip cloth uploads on held poses. Compare to the last solved pose,
+    // so slow movements accumulate and hair and foot placement still run.
+    const lastLegs=drivers.map(()=>({move:V(),shin:V()}));
+    let solved=false;
+    const toleranceSq=matchMedia("(pointer: coarse)").matches?1e-6:1e-10;
     const capsules=drivers.flatMap(d=>[
       {a:d.pivot,b:V(),node:d.knee.to,dir:V(),radius:.078},
       {a:V(),b:V(),node:d.foot.to,dir:V(),radius:.057}
@@ -357,39 +375,74 @@
         point(d.knee.to,d.move).sub(d.pivot).sub(d.rest);
         point(d.foot.to,d.shin).sub(d.pivot).sub(d.ankle).sub(d.move);
       }
+      if(solved && drivers.every((d,i)=>d.move.distanceToSquared(lastLegs[i].move)<toleranceSq &&
+          d.shin.distanceToSquared(lastLegs[i].shin)<toleranceSq))return;
+      drivers.forEach((d,i)=>{lastLegs[i].move.copy(d.move);lastLegs[i].shin.copy(d.shin)});
+      solved=true;
       updateLimits();
       for(let j=0;j<capsules.length;j++){
         const cap=capsules[j];
         if(j%2)cap.a.copy(capsules[j-1].b);
         point(cap.node,cap.b);
         cap.dir.subVectors(cap.b,cap.a);
+        cap.span=cap.dir.dot(down);
+        cap.side=cap.dir.dot(left);
+        cap.forward=cap.dir.dot(front)*1.17;
+        cap.ease=.074*T.MathUtils.smoothstep(Math.abs(cap.forward),.025,.26);
+        cap.x0=Math.min(cap.a.x,cap.b.x)-cap.radius;
+        cap.x1=Math.max(cap.a.x,cap.b.x)+cap.radius;
+        cap.y0=Math.min(cap.a.y,cap.b.y)-cap.radius;
+        cap.y1=Math.max(cap.a.y,cap.b.y)+cap.radius;
+        cap.z0=Math.min(cap.a.z,cap.b.z)-cap.radius;
+        cap.z1=Math.max(cap.a.z,cap.b.z)+cap.radius;
         cap.inv=1/Math.max(1e-6,cap.dir.lengthSq());
       }
-      for(const {attr,verts,back} of panels){
-        for(const {i,p,radial,w,thigh,shin,a,b,f,room} of verts){
-          let total=0, maximum=0;
-          offset.setScalar(0);
-          for(const d of drivers){
-            delta.copy(d.move).multiplyScalar(thigh).addScaledVector(d.shin,shin);
-            const outward=delta.dot(radial);
-            if(outward<=0)continue;
-            const side=tmp.copy(d.pivot).sub(center).normalize().dot(radial);
-            const blend=T.MathUtils.smoothstep(side,-.85,.1)*T.MathUtils.smoothstep(outward,0,.09);
-            const weight=outward*blend;
-            total+=weight;
-            maximum=Math.max(maximum,blend);
-            offset.addScaledVector(delta,weight);
+      for(const {attr,verts,back,fitted} of panels){
+        for(let index=0;index<verts.length;index++){
+          const {i,p,radial,w,thigh,shin,a,b,f,room,weights,leftW,rightW,frontW,backW,depth}=verts[index];
+          // Keep a fitted cross-section around both legs even if a knee
+          // traverses the whole panel in a single frame.
+          if(fitted){
+            let fore=0,aft=0,sideL=0,sideR=0;
+            for(let leg=0;leg<4;leg+=2){
+              const cap=capsules[leg];
+              const ratio=Math.min(1,(depth+.082)/Math.max(.17,cap.span));
+              const x=cap.side*ratio,z=cap.forward*ratio;
+              const ease=cap.ease*(1-.55*thigh);
+              if(leg===0)sideL=Math.max(sideL,x+ease);
+              else sideR=Math.min(sideR,x-ease);
+              fore=Math.max(fore,z);aft=Math.min(aft,z);
+            }
+            v.copy(p).addScaledVector(front,w*(fore*frontW+aft*backW))
+              .addScaledVector(left,w*(sideL*leftW+sideR*rightW));
+          }else{
+            let total=0, maximum=0;
+            offset.setScalar(0);
+            for(let j=0;j<2;j++){
+              if(!weights[j])continue;
+              const d=drivers[j];
+              delta.copy(d.move).multiplyScalar(thigh).addScaledVector(d.shin,shin);
+              const outward=delta.dot(radial);
+              if(outward<=0)continue;
+              const blend=weights[j]*T.MathUtils.smoothstep(outward,0,.09);
+              const weight=outward*blend;
+              total+=weight;
+              maximum=Math.max(maximum,blend);
+              offset.addScaledVector(delta,weight);
+            }
+            // Allow the fabric to slide over a raised knee without lifting the entire hem.
+            const rise=offset.dot(down);
+            if(rise<0)offset.addScaledVector(down,-.55*rise);
+            v.copy(p).addScaledVector(offset,total>0?w*.85*maximum/total:0);
           }
-          // Allow the fabric to slide over a raised knee without lifting the entire hem.
-          const rise=offset.dot(down);
-          if(rise<0)offset.addScaledVector(down,-.55*rise);
-          v.copy(p).addScaledVector(offset,total>0?w*.85*maximum/total:0);
           // Enforce the knee clearance only where the existing drape falls short.
           const minimum=(sectors[a].limit*(1-f)+sectors[b].limit*f)*thigh-room;
           const gap=minimum-tmp.subVectors(v,p).dot(radial);
           if(gap>0)v.addScaledVector(radial,w*Math.min(.08,gap));
           // Project the moving panel outside the thigh and shin capsules.
-          for(const cap of capsules){
+          for(let j=0;j<4;j++){
+            const cap=capsules[j];
+            if(v.x<cap.x0||v.x>cap.x1||v.y<cap.y0||v.y>cap.y1||v.z<cap.z0||v.z>cap.z1)continue;
             tmp.subVectors(v,cap.a);
             const along=T.MathUtils.clamp(tmp.dot(cap.dir)*cap.inv,0,1);
             tmp.addScaledVector(cap.dir,-along);
@@ -405,6 +458,44 @@
         attr.needsUpdate=true;
       }
     };
+  }
+
+  // Convert local finger deltas through the two rest palms. This preserves
+  // individual spread and curl without adding the animated wrist twice.
+  function fingerMotion(T,pairs) {
+    const tracks=[];
+    const pos=n=>n.getWorldPosition(new T.Vector3());
+    const rot=n=>n.getWorldQuaternion(new T.Quaternion());
+    for(const side of ["Left","Right"]){
+      const hand=pairs.get(side+"Hand");
+      if(!hand)continue;
+      function map(root){
+        const fingers=new Map();
+        root.traverse(n=>{
+          const name=n.userData.originalName||n.name.replace(/__\d+$/,"");
+          const m=name.match(/Hand(Thumb|Index|Middle|Ring|Pinky|Little)(?:_0)?([123])$/i);
+          if(m)fingers.set(m[1].replace("Little","Pinky")+m[2],n);
+        });
+        return fingers;
+      }
+      const src=map(hand.from),dst=map(hand.to);
+      function palm(nodes,wrist){
+        const x=pos(nodes.get("Middle1")).sub(pos(wrist)).normalize();
+        const y=pos(nodes.get("Index1")).sub(pos(nodes.get("Pinky1")));
+        const z=x.clone().cross(y).normalize();
+        y.crossVectors(z,x).normalize();
+        return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z));
+      }
+      if(["Index1","Middle1","Pinky1"].some(k=>!src.has(k)||!dst.has(k)))continue;
+      const align=palm(dst,hand.to).multiply(palm(src,hand.from).invert());
+      for(const [key,from] of src){
+        const to=dst.get(key);
+        if(!to)continue;
+        const basis=rot(to).invert().multiply(align).multiply(rot(from));
+        tracks.push({from,to,pre:to.quaternion.clone().multiply(basis).multiply(from.quaternion.clone().invert()),post:basis.invert()});
+      }
+    }
+    return ()=>{for(const t of tracks)t.to.quaternion.copy(t.pre).multiply(t.from.quaternion).multiply(t.post).normalize()};
   }
 
   function create(T, sourceRoot, model, avatar, face, events, slot = 1) {
@@ -468,6 +559,7 @@
     const targetRest = sourceRoot.worldToLocal(hips.to.getWorldPosition(new T.Vector3()));
     const localHip = new T.Vector3(), rotation = new T.Quaternion(), parent = new T.Quaternion();
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
+    const fingers=fingerMotion(T,byName);
     const solveLegs=lowerBody(T,model,byName);
     const sampleFace = faceRig(model, face, events || [], slot);
 
@@ -486,10 +578,11 @@
         to.parent.getWorldQuaternion(parent).invert();
         to.quaternion.copy(parent.multiply(rotation)).normalize();
       }
+      fingers();
       solveLegs(time);
       sampleFace?.(time);
     } };
   }
 
-  window.HasunosoraRig = { create, load, lowerBody };
+  window.HasunosoraRig = { create, load, lowerBody, fingerMotion };
 })();
