@@ -1,5 +1,11 @@
 # LLSFAS MV Viewer
 
+## 정적 데이터 저장소 연결
+
+Cloudflare R2용으로 사전 변환된 데이터가 있으면 config.js의 assetOrigin을 공개 HTTPS 주소로 설정합니다. 버킷 루트의 api/catalog.json, api/song, api/project, api/actor, api/mv-studio/media, api/hasu, api/preview, api/icon, api/cover를 사용합니다. CORS에서 사이트 출처의 GET과 HEAD, Range 헤더를 허용하세요. 비밀 키는 서버나 로컬 업로드 도구에서만 사용합니다.
+
+이 모드는 브라우저에서 편성 슬롯별 안무와 사전 변환된 모델을 연결합니다. 제공되는 곡과 의상은 업로드한 카탈로그에 따라 달라집니다. 다른 멤버의 의상 이식은 로컬 변환 API에서 지원합니다. assetOrigin을 빈 문자열로 두면 아래 로컬 API 모드를 사용합니다.
+
 브라우저에서 곡을 선택하고 유닛과 의상을 편성해 3D MV를 재생하는 정적 웹 클라이언트입니다.
 
 ## 실행

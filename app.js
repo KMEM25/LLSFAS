@@ -71,12 +71,45 @@ function feedback(message, error = false) {
 
 async function api(path, options) {
   const response = await fetch(dataUrl(path), options);
+  if (!response.ok && staticLibrary) throw new Error(tr("스쿠스타 데이터를 불러오지 못했습니다.") + " HTTP " + response.status);
   const result = JSON.parse(await response.text(), resolveAsset);
   if (!response.ok) throw new Error((language === "ko" && result.error) || tr("요청을 처리하지 못했습니다."));
   return result;
 }
 
+async function staticPerformance(songId, lineup, signal, priority, onProgress) {
+  const options = {signal, priority};
+  onProgress({type: "checking"});
+  const [info, project] = await Promise.all([
+    api("/api/song/" + songId, options),
+    api("/api/project/" + songId + ".json", options),
+  ]);
+  const steps = lineup.map((slot, index) => ({id: "member", index: index + 1, of: lineup.length, w: 1}));
+  onProgress({type: "plan", steps});
+  async function assignSlot(slot, index) {
+    const actor = project.performers.find(item => item.position === info.positions[index]);
+    if (!actor) throw new Error(tr("편성을 불러오지 못했습니다."));
+    if (actor.memberId === slot.member && actor.costumeId === slot.costume && slot.board !== false) return;
+    const key = slot.costume + (slot.board === false ? "-off" : "");
+    const model = await api("/api/actor/" + key + ".json", options);
+    if (model.memberId !== slot.member) throw new Error(tr("편성을 불러오지 못했습니다."));
+    if (model.hasu) {
+      model.hasu.danceSource = {member: actor.memberId, costume: actor.costumeId};
+    } else {
+      actor.dance = {glb: actor.glb, clips: actor.rig.clips.filter(c => c.sourceRole !== "facial")};
+      model.rig.clips = model.rig.clips.filter(c => c.sourceRole === "facial").concat(actor.dance.clips);
+    }
+    Object.assign(actor, model);
+  }
+  await Promise.all(lineup.map(async (slot, index) => {
+    await assignSlot(slot, index);
+    onProgress({type: "progress", step: "member", index: index + 1, state: "done"});
+  }));
+  return project;
+}
+
 async function readPerformance(songId, lineup, signal, onProgress, priority = "auto") {
+  if (staticLibrary) return staticPerformance(songId, lineup, signal, priority, onProgress);
   const response = await fetch(dataUrl("/api/performance"), {
     method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
     body: JSON.stringify({ song: songId, lineup }), signal, priority,
@@ -134,7 +167,7 @@ function warmCandidates(item, skipCurrent = false) {
 
 function scheduleWarmup(item, skipCurrent = false) {
   cancelWarmup();
-  if (!item || navigator.connection?.saveData) {
+  if (staticLibrary || !item || navigator.connection?.saveData) {
     setWarmProgress(null, 0);
     return;
   }
@@ -698,8 +731,9 @@ function pickerItems() {
     button.addEventListener("click", () => {
       if (forMember && item.id !== slot.member) {
         const preferred = song.default.find((original) => original.member === item.id);
+        const suggested = song.songCostumes?.[item.id] ?? preferred?.costume;
         draft[index] = { member: item.id,
-          costume: song.songCostumes?.[item.id] ?? preferred?.costume ?? item.costumes[0].id };
+          costume: costumes.has(suggested) ? suggested : item.costumes[0].id };
       } else if (!forMember) {
         draft[index].costume = item.id;
         if (slot.member === rinaId && !canRemoveRinaBoard(item)) delete slot.board;
@@ -745,7 +779,7 @@ function pickerFilters() {
   } else {
     $("costume-own").setAttribute("aria-pressed", String(!picker.other));
     $("costume-other").setAttribute("aria-pressed", String(picker.other));
-    $("costume-other").hidden = member.source === "hasu";
+    $("costume-other").hidden = staticLibrary || member.source === "hasu";
     $("costume-filter-open").hidden = !picker.other;
     $("costume-filter-open").setAttribute("aria-expanded", String(picker.other && picker.filterOpen));
     $("costume-filter-members").hidden = !picker.other || !picker.filterOpen;
@@ -771,7 +805,8 @@ function storedLineup(info = song) {
     const saved = JSON.parse(localStorage.getItem(`${storageKey}:${info.id}`)
       || (info.id === 12086 ? localStorage.getItem("sifas-mv-lineup-v1") : null));
     if (Array.isArray(saved) && saved.length === info.default.length
-        && saved.every(({ member, costume }) => members.has(member) && costumes.has(costume))
+        && saved.every(({ member, costume }) => members.has(member) && costumes.has(costume)
+          && (!staticLibrary || costumes.get(costume).member === member))
         && !saved.every(({ member, costume, board }, index) =>
           board !== false && member === info.previousDefault?.[index]?.member && costume === info.previousDefault?.[index]?.costume)) {
       return saved.map(({member, costume, board}) => ({

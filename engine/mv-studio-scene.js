@@ -1272,9 +1272,41 @@
       return replacement;
     }
 
-    async function buildRecord(entry, bytes, active) {
+    async function bindDance(gltf, spec, signal) {
+      const bytes = await modelBytes(spec.dance.glb, signal);
+      const source = await new Promise((resolve, reject) => new T.GLTFLoader().parse(bytes, "", resolve, reject));
+      try {
+        await global.ViewerMotionTimeline?.loadUnityEuler?.(source);
+        const targets = new Map();
+        gltf.scene.traverse(node => {
+          if (node.isBone) targets.set(node.userData.originalName || node.name, node.name);
+        });
+        const names = new Map();
+        source.scene.traverse(node => {
+          const target = targets.get(node.userData.originalName || node.name);
+          if (target) names.set(node.name, target);
+        });
+        const facial = new Set(spec.rig.clips.filter(c => c.sourceRole === "facial").map(c => c.name));
+        gltf.animations = gltf.animations.filter(clip => facial.has(clip.name));
+        for (const info of spec.dance.clips) {
+          const clip = source.animations.find(item => item.name === info.name);
+          if (!clip) continue;
+          for (const track of clip.tracks) {
+            const dot = track.name.lastIndexOf(".");
+            const target = names.get(track.name.slice(0, dot));
+            if (target) track.name = target + track.name.slice(dot);
+          }
+          gltf.animations.push(clip);
+        }
+      } finally {
+        release(source.scene);
+      }
+    }
+
+    async function buildRecord(entry, bytes, active, signal) {
       const gltf = await new Promise((resolve, reject) => new T.GLTFLoader().parse(bytes, "", resolve, reject));
       await global.ViewerMotionTimeline?.loadUnityEuler?.(gltf);
+      if (entry.spec.dance) await bindDance(gltf, entry.spec, signal);
       const record = { root: gltf.scene, id: entry.spec.id, group: entry.group, position: entry.spec.position,
         identity: entry.identity, visibility: [], rig: entry.spec.rig, role: entry.role };
       if (entry.group === effects) {
@@ -1492,7 +1524,7 @@
       try {
         const bytes = await modelBytes(entry.spec.glb, signal);
         if (!active()) return;
-        replacement = await buildRecord(entry, bytes, active);
+        replacement = await buildRecord(entry, bytes, active, signal);
       } catch (error) {
         if (entry.spec.hasu && active()) throw error;
         if (!signal.aborted && !disposed && options && options.onError) options.onError(error.message);
@@ -1557,7 +1589,7 @@
         for (const entry of entries) {
           const bytes = await modelBytes(entry.spec.glb, signal);
           if (!active()) return false;
-          const record = await buildRecord(entry, bytes, active);
+          const record = await buildRecord(entry, bytes, active, signal);
           if (!active()) {
             if (record) releaseRecord(record);
             return false;
@@ -1672,7 +1704,7 @@
           if (!active()) return;
           pending = fetchEntry(entries[index + 1]);
           if (download.error) throw download.error;
-          const record = await buildRecord(entry, download.bytes, active);
+          const record = await buildRecord(entry, download.bytes, active, signal);
           if (!active()) {
             if (record) releaseRecord(record);
             return;
@@ -1688,7 +1720,7 @@
             playbackFrame(currentTime);
           }
         } catch (error) {
-          if (entry.spec.hasu && active()) throw error;
+          if ((entry.spec.hasu || entry.spec.dance) && active()) throw error;
           if (!signal.aborted && !disposed && options && options.onError) options.onError(error.message);
         }
         report({ done: index + 1, total: entries.length });

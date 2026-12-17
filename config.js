@@ -1,10 +1,19 @@
 "use strict";
 
-// Set this to the HTTPS origin of a compatible data API for a shared deployment.
-const dataOrigin = "http://127.0.0.1:8787";
+// Use a public HTTPS asset origin here. Never include R2 credentials.
+const assetOrigin = "";
+const staticLibrary = Boolean(assetOrigin);
+const dataOrigin = staticLibrary ? new URL(assetOrigin).origin : "http://127.0.0.1:8787";
 
 function dataUrl(path) {
-  return path.startsWith("/api/") ? new URL(path, dataOrigin).href : path;
+  if (!path.startsWith("/api/")) return path;
+  const url = new URL(path, dataOrigin);
+  if (staticLibrary) {
+    if (/^\/api\/(catalog|song\/\d+)$/.test(url.pathname)) url.pathname += ".json";
+    if (url.pathname.startsWith("/api/cover/")) url.pathname += ".jpg";
+    if (url.pathname.startsWith("/api/icon/")) url.pathname += ".png";
+  }
+  return url.href;
 }
 
 function resolveAsset(key, value) {
