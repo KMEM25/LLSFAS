@@ -36,7 +36,6 @@ syncPreviewSound();
 const songKinds = { group: "그룹곡", unit: "유닛곡", solo: "솔로곡" };
 const rinaId = 209;
 const songFilters = { groups: new Set(), kinds: new Set(), singers: new Set(), titleOrder: false };
-const costumeOwners = new Set();
 const clock = window.MVStudioPlaybackClock.create();
 const storageKey = "sifas-mv-lineup-v2";
 let catalog, members, costumes, song, previewSong, scene, project;
@@ -44,7 +43,6 @@ let previewPlayback;
 let memberGroupFilter = 0;
 let draft = [];
 let picker = null;
-let lastOtherTab = null;
 let loadedKey;
 let songRequest;
 let preparation;
@@ -134,8 +132,8 @@ async function staticPerformance(songId, lineup, signal, priority, onProgress) {
     if (actor.memberId === slot.member && actor.costumeId === slot.costume && slot.board !== false) return;
     const member = members.get(slot.member);
     const costume = costumes.get(slot.costume);
-    const borrowed = costume.member !== member.id;
-    const base = borrowed ? member.costumes[0] : costume;
+    if (costume.member !== member.id) throw new Error(tr("편성을 불러오지 못했습니다."));
+    const base = costume;
     const key = base.id + (slot.board === false && base.boardOff ? "-off" : "");
     const model = await api("/api/actor/" + key + ".json", options);
     if (model.memberId !== slot.member) throw new Error(tr("편성을 불러오지 못했습니다."));
@@ -144,12 +142,6 @@ async function staticPerformance(songId, lineup, signal, priority, onProgress) {
     } else {
       actor.dance = {glb: actor.glb, clips: actor.rig.clips.filter(c => c.sourceRole !== "facial")};
       model.rig.clips = model.rig.clips.filter(c => c.sourceRole === "facial").concat(actor.dance.clips);
-    }
-    if (borrowed) {
-      const outfit = await api("/api/actor/" + costume.id + ".json", options);
-      if (!outfit.glb || model.hasu) throw new Error(tr("편성을 불러오지 못했습니다."));
-      actor.outfit = outfit.glb;
-      model.costumeId = costume.id;
     }
     Object.assign(actor, model);
   }
@@ -648,6 +640,8 @@ function showStep(step) {
 }
 
 function clearPlayback(keepScene = false) {
+  clearTimeout(lineupTimer);
+  if (staticLibrary) setWarmProgress(null,0);
   if (preparation) keepScene = false;
   preparation?.abort();
   preparation = undefined;
@@ -692,6 +686,7 @@ async function selectSong(item) {
   $("feedback").textContent = "";
   renderLineup(storedLineup());
   showStep("lineup");
+  queueLineup();
   $("title").focus();
 }
 
@@ -770,6 +765,7 @@ function slotControls(slot, index) {
       if (slot.board === false) delete slot.board;
       else slot.board = false;
       update();
+      queueLineup();
     });
     update();
     section.append(board);
@@ -783,8 +779,18 @@ function canRemoveRinaBoard(costume) {
 
 function renderLineup(lineup) {
   window.clearSwap?.();
-  draft = lineup.map((slot) => ({ ...slot }));
+  draft = lineup.map(slot => {
+    const copy = {...slot};
+    if (costumes.get(copy.costume)?.member !== copy.member) {
+      const preferred = song.default.find(s => s.member === copy.member)?.costume;
+      copy.costume = [song.songCostumes?.[copy.member], preferred, members.get(copy.member).costumes[0].id]
+        .find(id => costumes.get(id)?.member === copy.member);
+      if (!canRemoveRinaBoard(costumes.get(copy.costume))) delete copy.board;
+    }
+    return copy;
+  });
   $("slots").replaceChildren(...draft.map(slotControls));
+  queueLineup();
   syncControls();
 }
 
@@ -883,12 +889,9 @@ function pickerItems() {
   const forMember = kind === "member";
   const current = members.get(slot.member);
   const query = $("picker-search").value.trim().toLocaleLowerCase();
-  const other = !forMember && picker.other;
-  const choices = forMember ? catalog.members : other
-    ? [...costumes.values()].filter((item) => !item.source && item.member !== current.id
-      && (!costumeOwners.size || costumeOwners.has(item.member))) : current.costumes;
+  const choices = forMember ? catalog.members : current.costumes;
   const filtered = choices.filter((item) => (!forMember || !memberGroupFilter || item.group === memberGroupFilter)
-    && [item.name, localName(item), other ? localName(members.get(item.member)) : ""].join(" ").toLocaleLowerCase().includes(query));
+    && [item.name, localName(item)].join(" ").toLocaleLowerCase().includes(query));
   pickerIcons?.disconnect();
   $("picker-items").replaceChildren(...filtered.map((item) => {
     const button = document.createElement("button");
@@ -900,24 +903,19 @@ function pickerItems() {
     const label = document.createElement("span");
     label.textContent = localName(item);
     button.append(iconImage(kind, item, pickerIcons), label);
-    if (other) {
-      const owner = document.createElement("small");
-      owner.textContent = localName(members.get(item.member));
-      button.append(owner);
-    }
     button.addEventListener("click", () => {
       if (forMember && item.id !== slot.member) {
         const preferred = song.default.find((original) => original.member === item.id);
         const suggested = song.songCostumes?.[item.id] ?? preferred?.costume;
         draft[index] = { member: item.id,
-          costume: costumes.has(suggested) ? suggested : item.costumes[0].id };
+          costume: costumes.get(suggested)?.member === item.id ? suggested : item.costumes[0].id };
       } else if (!forMember) {
-        if (current.source !== "hasu") lastOtherTab = picker.other;
         draft[index].costume = item.id;
         if (slot.member === rinaId && !canRemoveRinaBoard(item)) delete slot.board;
       }
       $("slots").children[index].replaceWith(slotControls(draft[index], index));
       $("picker").close();
+      queueLineup();
     });
     return button;
   }));
@@ -935,7 +933,7 @@ function pickerFilters() {
   $("picker-title").textContent = forMember ? tr("멤버 선택") : tr("{name}의 의상", {name: localName(member)});
   $("picker-search").placeholder = tr(forMember ? "멤버 검색" : "의상 검색");
   $("picker-groups").hidden = !forMember;
-  $("costume-controls").hidden = forMember;
+  $("costume-controls").hidden = true;
   if (forMember) {
     const groups = [[0, "전체"], ...Object.entries(groupLabels).map(([key, label]) => [Number(key), label])
       .filter(([key]) => catalog.members.some((item) => item.group === key))];
@@ -954,24 +952,12 @@ function pickerFilters() {
       });
       return button;
     }));
-  } else {
-    $("costume-own").setAttribute("aria-pressed", String(!picker.other));
-    $("costume-other").setAttribute("aria-pressed", String(picker.other));
-    $("costume-other").hidden = member.source === "hasu";
-    $("costume-filter-open").hidden = !picker.other;
-    $("costume-filter-open").setAttribute("aria-expanded", String(picker.other && picker.filterOpen));
-    $("costume-filter-members").hidden = !picker.other || !picker.filterOpen;
-    if (picker.other && picker.filterOpen) {
-      renderMemberChecks($("costume-filter-members"), catalog.members.filter((item) => !item.source && item.id !== member.id),
-        costumeOwners, "의상 소유 멤버", pickerItems);
-    }
   }
   pickerItems();
 }
 
 function openPicker(index, kind) {
-  const {member, costume} = draft[index];
-  picker = { index, kind, other: members.get(member).source !== "hasu" && (lastOtherTab ?? (costumes.get(costume)?.member !== member)), filterOpen: false };
+  picker = {index, kind};
   $("picker-search").value = "";
   pickerFilters();
   $("picker").showModal();
@@ -1072,10 +1058,53 @@ async function togglePlayback() {
   }
 }
 
-async function prepare(lineup) {
+let lineupTimer;
+function queueLineup() {
+  clearTimeout(lineupTimer);
+  if (!staticLibrary || !song || busy || $("lineup-panel").hidden || document.hidden ||
+      navigator.connection?.saveData || /2g/.test(navigator.connection?.effectiveType || "")) return;
+  const key = lineupKey(song.id,draft);
+  if (key === loadedKey || preparation?.key === key) return;
+  setWarmProgress(null,0);
+  lineupTimer = setTimeout(() => {
+    if (busy || document.hidden || $("lineup-panel").hidden || key !== lineupKey(song.id,draft)) return;
+    if (picker || $("team-dialog").open || preparation) return queueLineup();
+    prepare(selectedLineup(),true);
+  }, 450);
+}
+function enterWatch() {
+  busy = true;
+  showStep("watch");
+  feedback("");
+  $("overlay").classList.remove("error");
+  $("overlay").hidden = false;
+  setWarmProgress(null,0);
+}
+function savePlayedUnit(lineup) {
+  try { localStorage.setItem(storageKey+":"+song.id,JSON.stringify(lineup)); } catch {}
+}
+async function prepare(lineup, background = false) {
   if (busy || !song) return;
   const key = lineupKey(song.id, lineup);
+  clearTimeout(lineupTimer);
+  if (preparation?.key === key) {
+    if (!background) {
+      preparation.playNow = true;
+      enterWatch();
+    }
+    return;
+  }
+  // Never cancel and redownload the stage mid-transfer for a slot edit.
+  // Let the active load populate HTTP cache, then prepare only the final draft.
+  if (preparation && !background) {
+    preparation.followup = lineup;
+    enterWatch();
+    return;
+  }
   if (scene && project && loadedKey === key) {
+    if (background) return;
+    savePlayedUnit(lineup);
+    setWarmProgress(null,0);
     showStep("watch");
     $("overlay").hidden = true;
     if (matchMedia("(pointer:coarse)").matches) setViewportFullscreen(true);
@@ -1088,16 +1117,16 @@ async function prepare(lineup) {
   clearPlayback();
   const request = new AbortController();
   preparation = request;
-  busy = true;
-  showStep("watch");
-  feedback("");
-  $("overlay").classList.remove("error");
-  $("overlay").hidden = false;
+  request.key = key;
+  request.playNow = !background;
+  if (request.playNow) enterWatch();
+  else setWarmProgress(song,1);
   const loading = loadingProgress();
   request.signal.addEventListener("abort", loading.stop, { once: true });
   try {
     const next = await loadPerformance(song.id, lineup, request.signal, loading.eventReceived);
     if (request.signal.aborted) return;
+    if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene) {
       scene = window.MVStudioScene.create($("stage"), {
@@ -1105,9 +1134,11 @@ async function prepare(lineup) {
         onWarning: (message) => console.warn(message),
       });
     }
+    scene.setVisible(request.playNow && !document.hidden);
     const soundtrack = loadAudio(next.soundtrack.url, request.signal);
     const rendering = scene.load(next, { onProgress({ done, total, phase }) {
       if (request.signal.aborted) return;
+      if (!request.playNow && !request.followup && total) setWarmProgress(song, Math.floor(10+85*done/total));
       if (phase === "effects") loading.update(97, "브라우저에서 무대 효과를 준비하는 중");
       else if (total > 0) loading.update(87 + 10 * done / total, tr("3D 모델 불러오는 중 · {done}/{total}", {done, total}));
     } }).then(() => {
@@ -1121,13 +1152,22 @@ async function prepare(lineup) {
     seek(0);
     scene.setCamera(orbit ? "orbit" : "live");
     loading.update(100, "재생 준비 완료");
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    if (request.signal.aborted) return;
+    if (!request.playNow) {
+      if (key === lineupKey(song.id,draft)) setWarmProgress(song,100);
+      return;
+    }
     $("overlay").hidden = true;
     if (matchMedia("(pointer:coarse)").matches) setViewportFullscreen(true);
-    try { localStorage.setItem(`${storageKey}:${song.id}`, JSON.stringify(lineup)); } catch { /* Optional preference. */ }
+    savePlayedUnit(lineup);
   } catch (error) {
     if (request.signal.aborted) return;
+    if (!request.playNow) {
+      if (!request.followup) {
+        clearPlayback();
+        if (key !== lineupKey(song.id,draft)) queueLineup();
+      }
+      return;
+    }
     feedback(error.message || "3D 무대를 불러오지 못했습니다.", true);
     $("overlay").hidden = Boolean(project);
     $("overlay").classList.add("error");
@@ -1138,9 +1178,10 @@ async function prepare(lineup) {
       preparation = undefined;
       busy = false;
       syncControls();
+      if (request.followup) prepare(request.followup);
     }
   }
-  if (project && !request.signal.aborted) {
+  if (request.playNow && project && !request.signal.aborted) {
     $("play").focus();
     togglePlayback();
     scheduleWarmup(song, true);
@@ -1184,16 +1225,6 @@ $("language").addEventListener("change", (event) => {
 $("open-lineup").addEventListener("click", () => { if (previewSong) selectSong(previewSong); });
 $("picker-search").addEventListener("input", pickerItems);
 $("picker-close").addEventListener("click", () => $("picker").close());
-for (const id of ["costume-own", "costume-other"]) {
-  $(id).addEventListener("click", () => {
-    picker.other = id === "costume-other";
-    pickerFilters();
-  });
-}
-$("costume-filter-open").addEventListener("click", () => {
-  picker.filterOpen = !picker.filterOpen;
-  pickerFilters();
-});
 $("picker").addEventListener("close", () => {
   if (!picker) return;
   $(`${picker.kind}-${picker.index + 1}`)?.focus();
@@ -1208,6 +1239,7 @@ $("back-library").addEventListener("click", () => {
 $("back-lineup").addEventListener("click", () => {
   clearPlayback(true);
   showStep("lineup");
+  queueLineup();
   $("apply").focus();
 });
 $("unit").addEventListener("submit", (event) => {
@@ -1319,6 +1351,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) queueLineup();
   if (document.hidden && playing) stop();
   scene?.setVisible(!document.hidden && !$("watch").hidden);
 });

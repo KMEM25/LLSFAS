@@ -86,15 +86,11 @@
     select.add(new Option(t("기본 의상","初期衣装","Default outfits"),"base"));
     const options = [];
     for (const [key,group] of sets) {
-      if (group.size < 2) continue;
+      if (group.size < 2 || !draft.some(slot=>group.has(slot.member))) continue;
       const c = group.values().next().value;
       options.push(new Option(localName(c)+" ("+group.size+")",key));
     }
     options.sort((a,b)=>a.text.localeCompare(b.text,language)).forEach(o=>select.add(o));
-    const label = make("label"), borrow = make("input");
-    borrow.type = "checkbox";
-    borrow.checked = true;
-    label.append(borrow,t("다른 멤버의 의상 허용","他のメンバーの衣装も使用","Allow borrowed outfits"));
     const grid = make("div"), summary = make("p");
     grid.className = "batch-grid";
     const enabled = draft.map(()=>true);
@@ -111,22 +107,16 @@
           if (c && !c.source) pool.set(c.member,c);
         }
       }
-      borrow.disabled = select.value === "base";
       const chosen = draft.map(({member},i)=>{
         if (!enabled[i]) return;
         if (select.value === "base") return members.get(member).costumes[0];
-        if (select.value === "song" && song.songCostumes?.[member]) {
+        if (select.value === "song" && costumes.get(song.songCostumes?.[member])?.member === member) {
           pool.delete(member);
           return costumes.get(song.songCostumes[member]);
         }
         const own = pool.get(member);
         pool.delete(member);
         return own;
-      });
-      if (borrow.checked) draft.forEach(({member},i)=>{
-        if (!enabled[i] || chosen[i] || members.get(member).source) return;
-        const c = pool.values().next().value;
-        if (c && !c.source) {chosen[i]=c;pool.delete(c.member);}
       });
       plan = draft.map((slot,i)=>{
         const next = {...slot};
@@ -148,8 +138,8 @@
         return tile;
       }));
     }
-    select.onchange = borrow.onchange = update;
-    content.append(select,label,summary,grid,apply);
+    select.onchange = update;
+    content.append(select,summary,grid,apply);
     update();
   };
   const key = "llsfas-teams-v1";
