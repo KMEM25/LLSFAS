@@ -471,6 +471,31 @@
       const mask=mesh.skeleton.bones.map(b=>/skirt/i.test(b.name));
       if(!named&&!mask.some(Boolean))return;
       const {position,skinIndex,skinWeight}=mesh.geometry.attributes;
+      const legMask=mesh.skeleton.bones.map(b=>legs.some(([upper])=>upper.to===b));
+      const hipIndex=mesh.skeleton.bones.indexOf(hip);
+      const linked=followHem && named && !mask.some(Boolean) && legMask.some(Boolean) && hipIndex>=0;
+      // These pleats already follow the thighs during skinning. Share
+      // some weight with the hips so a kick does not pull up the whole hem.
+      if(linked){
+        const si=skinIndex.clone(), sw=skinWeight.clone();
+        mesh.geometry.setAttribute("skinIndex",si);
+        mesh.geometry.setAttribute("skinWeight",sw);
+        for(let i=0;i<position.count*4;i+=4){
+          let dst=-1;
+          for(let j=i;j<i+4;j++){
+            if(si.array[j]===hipIndex){dst=j;break;}
+            if(sw.array[j]===0)dst=j;
+          }
+          if(dst<0)continue;
+          let transfer=0;
+          for(let j=i;j<i+4;j++)if(legMask[si.array[j]]){
+            const part=sw.array instanceof Float32Array ? sw.array[j]*.22 : Math.round(sw.array[j]*.22);
+            sw.array[j]-=part;transfer+=part;
+          }
+          if(transfer){si.array[dst]=hipIndex;sw.array[dst]+=transfer;}
+        }
+        return;
+      }
       const bind=inverse.clone().multiply(mesh.matrixWorld), back=bind.clone().invert();
       // UV seams split identical physical vertices. Solve them once and
       // scatter the result without merging UVs, normals or joint weights.
@@ -675,7 +700,17 @@
             v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap*sideWeight);
           }
           // Preserve the authored skinning when the pelvis tips over planted legs.
-          if(drape)v.lerp(p,drape);
+          if(drape){
+            v.lerp(p,drape);
+            // Keep independent skirt panels hanging toward gravity during a bow.
+            if(followHem && depth>-.045){
+              const tilt=drape*T.MathUtils.smoothstep(depth,-.045,.06);
+              const z=tmp.subVectors(p,center).dot(front);
+              const s=gravity.dot(front), c=gravity.dot(down);
+              v.addScaledVector(front,tilt*((depth+.055)*s+z*(c-1)))
+                .addScaledVector(down,tilt*((depth+.055)*(c-1)-z*s));
+            }
+          }
           // Allow contact on one side without pulling the other pleats up.
           const localLift=sideWeightFor(verts[index].lateral);
           if(localLift<1){
