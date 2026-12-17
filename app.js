@@ -44,6 +44,7 @@ let previewPlayback;
 let memberGroupFilter = 0;
 let draft = [];
 let picker = null;
+let lastOtherTab = null;
 let loadedKey;
 let songRequest;
 let preparation;
@@ -413,7 +414,17 @@ function artistLabel(item) {
     ? localName(members.get(item.singers[0])) : tr(item.artist);
 }
 
-function preview(item) {
+const shelf = $("songs").parentElement;
+function centerSong(smooth = false) {
+  const selected = $("songs").querySelector('[aria-pressed="true"]');
+  if (!selected || !shelf.clientHeight) return;
+  const offset = selected.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
+  shelf.scrollTo({top: shelf.scrollTop + offset + (selected.offsetHeight - shelf.clientHeight) / 2,
+    behavior: smooth && Math.abs(offset) < shelf.clientHeight * 2 && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant"});
+}
+new ResizeObserver(() => centerSong()).observe(shelf);
+
+function preview(item, smooth = false) {
   if (item?.id !== previewSong?.id) {
     stopSongPreview();
     scheduleWarmup(item);
@@ -432,6 +443,7 @@ function preview(item) {
   for (const card of $("songs").children) {
     card.setAttribute("aria-pressed", String(Number(card.dataset.song) === item.id));
   }
+  centerSong(smooth);
 }
 
 function renderSongs() {
@@ -450,6 +462,7 @@ function renderSongs() {
     card.type = "button";
     card.className = "song-card";
     card.dataset.song = item.id;
+    card.dataset.group = item.group;
     const cover = document.createElement("span");
     cover.className = "cover";
     cover.style.setProperty("--cover-accent", ["", "#a67cce", "#527dc0", "#9e5879"][item.group]);
@@ -467,7 +480,7 @@ function renderSongs() {
     meta.append(title, artist);
     card.append(cover, meta);
     card.addEventListener("click", () => {
-      preview(item);
+      preview(item, true);
       playSongPreview(item);
     });
     return card;
@@ -751,6 +764,7 @@ function pickerItems() {
         draft[index] = { member: item.id,
           costume: costumes.has(suggested) ? suggested : item.costumes[0].id };
       } else if (!forMember) {
+        if (current.source !== "hasu") lastOtherTab = picker.other;
         draft[index].costume = item.id;
         if (slot.member === rinaId && !canRemoveRinaBoard(item)) delete slot.board;
       }
@@ -809,7 +823,7 @@ function pickerFilters() {
 
 function openPicker(index, kind) {
   const {member, costume} = draft[index];
-  picker = { index, kind, other: costumes.get(costume)?.member !== member, filterOpen: false };
+  picker = { index, kind, other: members.get(member).source !== "hasu" && (lastOtherTab ?? (costumes.get(costume)?.member !== member)), filterOpen: false };
   $("picker-search").value = "";
   pickerFilters();
   $("picker").showModal();

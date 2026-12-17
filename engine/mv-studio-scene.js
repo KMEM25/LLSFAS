@@ -1319,7 +1319,7 @@
       const clothing = [];
       donor.scene.traverse(node => {
         if (body(node)) clothing.push(node);
-        else if (node.isMesh) node.layers.disableAll();
+        else if (node.isMesh) node.visible = false;
       });
       if (!original.length || !clothing.length || !bones.has("Head")) {
         release(donor.scene);
@@ -1351,7 +1351,9 @@
         if (mesh.skeleton) skeletons.add(mesh.skeleton);
       }
       for (const skeleton of skeletons) skeleton.bones = skeleton.bones.map(bindBone);
-      for (const mesh of original) mesh.layers.disableAll();
+      // Layers are not inherited. Hide the entire mesh subtree, including
+      // child outline and depth passes, without stopping bone animation.
+      for (const mesh of original) mesh.visible = false;
     }
 
     async function buildRecord(entry, bytes, active, signal) {
