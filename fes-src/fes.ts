@@ -4,7 +4,67 @@ import {ChunkStore} from '@reader/src/live/motion.ts';
 import {bridge,makeDirector,prepareHands} from './fbridge';
 // Keep the lowest toe above the stage for native rigs. Undo the offset
 // before the next authored pose so seeking and paused frames cannot drift.
+// Thigh-weighted pleats have no independent skirt bones. On seated poses
+// solve vertical contact in world space, then map it back through skinning.
+function seatedHem(model){
+  let skirt,hips;
+  const feet=[],knees=[];
+  model.traverse(n=>{
+    if(n.isSkinnedMesh && n.name==='Skirt')skirt=n;
+    if(n.isBone && /_Hips$/.test(n.name))hips=n;
+    if(n.isBone && /_[LR]Foot$/.test(n.name))feet.push(n);
+    if(n.isBone && /_[LR]Leg$/.test(n.name))knees.push(n);
+  });
+  if(!hips || !skirt || feet.length!==2 || knees.length!==2 || skirt.skeleton.bones.some(b=>/skirt/i.test(b.name)))return;
+  const {position,skinIndex,skinWeight}=skirt.geometry.attributes;
+  const rest=position.array.slice(),v=new T.Vector3(),delta=new T.Vector3();
+  const joints=skirt.skeleton.bones.map(()=>new T.Matrix4());
+  const skin=new T.Matrix4(),a=new T.Matrix3(),ankles=feet.map(()=>new T.Vector3());
+  let active=false;
+  return ()=>{
+    const hipY=hips.getWorldPosition(v).y;
+    const amount=1-T.MathUtils.smoothstep(hipY,.16,.36);
+    if(!amount){
+      if(active){position.array.set(rest);position.needsUpdate=true;active=false}
+      return;
+    }
+    active=true;
+    feet.forEach((f,j)=>f.getWorldPosition(ankles[j]));
+    const top=Math.max(hipY+.12,knees[0].getWorldPosition(v).y+.105,knees[1].getWorldPosition(v).y+.105);
+    const {bones,boneInverses}=skirt.skeleton;
+    for(let j=0;j<bones.length;j++){
+      bones[j].updateWorldMatrix(true,false);
+      joints[j].multiplyMatrices(bones[j].matrixWorld,boneInverses[j]).multiply(skirt.bindMatrix);
+    }
+    const m=skin.elements;
+    for(let i=0;i<position.count;i++){
+      m.fill(0);
+      for(let k=i*4;k<i*4+4;k++){
+        const w=skinWeight.array[k];if(!w)continue;
+        const e=joints[skinIndex.array[k]].elements;
+        for(let j=0;j<16;j++)m[j]+=e[j]*w;
+      }
+      v.fromArray(rest,i*3).applyMatrix4(skin);
+      let floor=.009;
+      for(const foot of ankles){
+        const r2=(v.x-foot.x)**2+(v.z-foot.z)**2;
+        floor=Math.max(floor,(foot.y+.081)*(1-T.MathUtils.smoothstep(r2,.008,.043)));
+      }
+      const dy=(Math.max(floor,v.y)-v.y-.78*Math.max(0,v.y-top))*amount;
+      v.fromArray(rest,i*3);
+      if(dy!==0){
+        a.setFromMatrix4(skin).invert();
+        delta.set(0,dy,0).applyMatrix3(a).clampLength(0,.30);
+        v.add(delta);
+      }
+      position.setXYZ(i,v.x,v.y,v.z);
+    }
+    position.needsUpdate=true;
+  };
+}
+
 function nativePose(rig) {
+ const seated=seatedHem(rig.model);
  const skirt=skirtPose(rig), release=rig.release, toes=[];
  const model=rig.model, local=new T.Vector3(), rest=new T.Vector3();
  model.traverse(n=>{if(n.isBone && /_[LR]ToeBase$/.test(n.name))toes.push(n)});
@@ -26,6 +86,7 @@ function nativePose(rig) {
      }
    }
    skirt?.();
+   seated?.();
  };
 }
 // Recorded joint tracks can omit the skirt chains. Swing their roots in
@@ -105,12 +166,16 @@ function skirtPose(rig) {
    for(const p of panels){
      const sign=p.side==='L'?1:-1,l=legs[sign===1?0:1];
      const cross=Math.max(legs[0].cross,legs[1].cross);
-     const shared=.20+(.32+.46*cross)*T.MathUtils.smoothstep(peak,.58,1.38);
+     const baseShare=.20+(.32+.46*cross)*T.MathUtils.smoothstep(peak,.58,1.38);
+     // Long pleats need room around the knee before the lower joint folds in.
+     // Keep the opposite panel below the driven one, even on a crossing kick.
+     const shared=baseShare+(1-baseShare)*.28*p.lengthBias*T.MathUtils.smoothstep(peak,.32,.76);
      const lift=p.side?Math.max(l.lift,peak*shared):peak;
-     const pitch=lift*(1-.57*p.outer)*(1-.18*p.lengthBias);
+     const kneeRoom=p.lengthBias*T.MathUtils.smoothstep(lift,.26,.75);
+     const pitch=lift*(1-.57*p.outer)*(1-.18*p.lengthBias+.14*kneeRoom);
      if(p.hem){
        const {joint,axis,rest}=p.hem;
-       joint.quaternion.setFromAxisAngle(axis,pitch*(.33-.21*Math.max(legs[0].cross,legs[1].cross)+.25*p.lengthBias)).multiply(rest);
+       joint.quaternion.setFromAxisAngle(axis,pitch*(.33-.21*Math.max(legs[0].cross,legs[1].cross)+.25*p.lengthBias-.16*kneeRoom)).multiply(rest);
      }
      turn.set(-pitch,0,p.side?sign*p.outer*(l.spread*.55+.04*lift):0);
      p.node.quaternion.setFromEuler(turn).premultiply(undo).multiply(p.rest);

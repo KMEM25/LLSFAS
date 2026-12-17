@@ -509,10 +509,15 @@
       }
     }
 
+    const audienceDirection = new T.Vector3();
     function renderView(camera) {
       if (camera === liveCamera && post) {
         const source = focusSource();
-        const focus = global.MVStudioDofFocus?.sample(project, currentTime, camera.fov, source.distance, source.options);
+        // On the AQUARIUM reverse shot the audience is on the +Z side.
+        // Keep the penlight pattern sharp instead of focusing on the empty stage.
+        const audienceShot = records.some(record => record.aquariumAudience && record.root.visible) &&
+          camera.getWorldDirection(audienceDirection).z > .55;
+        const focus = audienceShot ? null : global.MVStudioDofFocus?.sample(project, currentTime, camera.fov, source.distance, source.options);
         const preserveDepth = useLive && settings.stage_overlay_effect !== false &&
           records.some(record => record.stageOverlay?.hasDepthTest());
         if (post.draw(() => renderScene(camera), Boolean(focus), focus, camera, preserveDepth)) return;
@@ -1484,6 +1489,14 @@
             active, maxTextureSize: renderer.capabilities.maxTextureSize,
           });
           if (!active()) return null;
+          // AQUARIUM's exterior shell exports as a white opaque backdrop.
+          // Keep the animated audience lights against the dark venue.
+          record.root.traverse(node => {
+            if (node.name === "ground_4" && node.material?.name === "bg0010_01_out_opa_mt") {
+              node.material.visible = false;
+              record.aquariumAudience = true;
+            }
+          });
           record.penlight = global.MVStudioPenlight?.apply(T, record.root);
           record.stageFlash = await global.MVStudioStageFlash?.apply(T, record.root, gltf.parser);
           if (!active()) return null;

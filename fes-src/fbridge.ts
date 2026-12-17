@@ -41,6 +41,47 @@ import * as T from '@reader/node_modules/three/build/three.module.js';
     }
 
 
+// Reuse SIFAS's vertex mask and camera-distance scaling on the Fes renderer.
+function addMemberOutlines(model){
+  const shader=window.SifasMaterial;
+  if(!shader)return;
+  const nodes=[];
+  model.traverse(n=>{
+    if(n.isSkinnedMesh && n.visible && n.geometry.attributes.normal &&
+       !/eye|brow|mouth|cheek/i.test(n.name))nodes.push(n);
+  });
+  const cache=new Map();
+  for(const node of nodes){
+    const source=node.material;
+    if(!source.map || source.transparent || !source.visible)continue;
+    let line=cache.get(source);
+    if(!line){
+      line=new T.ShaderMaterial({
+        side:T.BackSide,vertexShader:shader.outlineVertexShader,
+        fragmentShader:shader.outlineFragmentShader,
+        uniforms:{uMainTex:{value:source.map},uResolutionRatio:{value:1},
+          uTintColor:{value:new T.Vector4(.32,.28,.36,1)},
+          uAmbientColor:{value:new T.Vector4(0,0,0,0)},
+          uOutlineScale:{value:1},uOutlineEdited:{value:0},uOutlineQuantized:{value:0}}
+      });
+      line.defaultAttributeValues._sifas_color=[.65,0,1,1];
+      line.defaultAttributeValues._sifas_outline_width=[-1];
+      line.userData.viewerHelper=true;
+      cache.set(source,line);
+    }
+    const hull=new T.SkinnedMesh(node.geometry,line);
+    hull.name='SIFAS outline';
+    hull.userData.viewerHelper=true;
+    hull.bindMode=node.bindMode;
+    hull.bind(node.skeleton,node.bindMatrix);
+    hull.morphTargetInfluences=node.morphTargetInfluences;
+    hull.morphTargetDictionary=node.morphTargetDictionary;
+    hull.frustumCulled=false;
+    hull.renderOrder=node.renderOrder+.01;
+    node.add(hull);
+  }
+}
+
 export function bridge(rig,model,controls){
     const sourceRoot=rig.model,source=new Map(),target=new Map(),morphs=new Map();
     attachDetachedFace(model);
@@ -190,6 +231,7 @@ export function bridge(rig,model,controls){
     const fingers=window.HasunosoraRig.fingerMotion(T,byName);
     const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
     const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName);
+    addMemberOutlines(model);
     const update = (time,mouth) => {
       sourceRoot.updateWorldMatrix(true, false);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
