@@ -1356,9 +1356,33 @@
       for (const mesh of original) mesh.visible = false;
     }
 
+    // Some costumes export the eye/mouth skeleton as a separate prefab at
+    // Character origin. Its Head_Face pose is local to Head_All, just like
+    // the skin's Head_Face. Keep both bone IDs for skinning and facial clips.
+    function attachDetachedFace(root) {
+      const name = node => node?.userData.originalName || node?.name.replace(/__\d+$/, "");
+      let anchor;
+      const detached = [];
+      root.traverse(node => {
+        if (name(node) !== "Head_Face") return;
+        if (name(node.parent) === "Head_All") anchor = node;
+        else if (/_facedynamic$/i.test(name(node.parent))) detached.push(node);
+      });
+      if (!anchor) return;
+      for (const face of detached) {
+        if (!face.children.some(child => name(child) === "Face_Root")) continue;
+        anchor.parent.add(face);
+        face.position.copy(anchor.position);
+        face.quaternion.copy(anchor.quaternion);
+        face.scale.copy(anchor.scale);
+        face.updateMatrix();
+      }
+    }
+
     async function buildRecord(entry, bytes, active, signal) {
       const gltf = await new Promise((resolve, reject) => new T.GLTFLoader().parse(bytes, "", resolve, reject));
       await global.ViewerMotionTimeline?.loadUnityEuler?.(gltf);
+      if (entry.group === actors) attachDetachedFace(gltf.scene);
       if (entry.spec.dance) await bindDance(gltf, entry.spec, signal);
       const record = { root: gltf.scene, id: entry.spec.id, group: entry.group, position: entry.spec.position,
         identity: entry.identity, visibility: [], rig: entry.spec.rig, role: entry.role };
@@ -3114,7 +3138,7 @@
         controls.update();
         return true;
       },
-      // The free camera's vertical FOV (°); its position and direction stay.
+      // The free camera's vertical FOV (째); its position and direction stay.
       setFov(degrees) {
         if (!Number.isFinite(degrees)) return false;
         editorCamera.fov = freeClamp(degrees, FREE_FOV);
