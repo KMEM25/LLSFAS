@@ -1151,7 +1151,7 @@ function syncControls() {
   }
   for (const id of ["play", "timeline", "camera", "camera-reset", "fullscreen"]) $(id).disabled = busy || !project;
   $("camera-reset").hidden = !orbit;
-  $("camera").textContent = tr(orbit ? "게임 시점" : "자유 시점");
+  $("camera").textContent = tr(orbit ? "자유 시점" : "게임 시점");
   $("play").classList.toggle("is-playing", playing);
   $("play-label").textContent = tr(playing ? "일시정지" : "재생");
 }
@@ -1319,7 +1319,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=11");
+      const fes = await import("./engine/fes.js?v=12");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {

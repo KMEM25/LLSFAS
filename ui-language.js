@@ -117,7 +117,8 @@ function tr(text, values = {}) {
 }
 
 function localTitle(item) {
-  return item.titles?.[language] || item.title;
+  const title=item.titles?.[language] || item.title;
+  return title?.replace(/\s*[(（]\s*\d+\s*(?:기|期|st|nd|rd|th)\s*(?:NEW\s*)?ver\.?\s*[)）]\s*$/i,"");
 }
 
 const hasuCostumeNames = {

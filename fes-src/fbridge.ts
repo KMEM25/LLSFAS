@@ -264,20 +264,142 @@ export function prepareHands(rig,sub){
     closed=true;
   };
 }
-export function autoCamera(stage,t){
- const pts=[...stage.members.values()].filter(m=>m.present&&m.drawn).map(m=>m.hips);
- if(!pts.length)return;
- const center=new T.Vector3();
- for(const pt of pts)center.add(pt);
- center.divideScalar(pts.length);
- const cam=stage.camera,forward=stage.audience.clone().setY(0).normalize();
- const side=new T.Vector3().crossVectors(new T.Vector3(0,1,0),forward);
- const beat=Math.floor(t/7),single=beat%3===1;
- const target=single?pts[Math.floor(beat/3)%pts.length].clone():center;
- target.y+=single?.34:.02;
- const spread=Math.max(...pts.map(p=>Math.abs(p.clone().sub(center).dot(side))));
- const distance=single?2.05:Math.max(3.7,2+(spread+.8)/(Math.max(.7,cam.aspect)*.32));
- cam.position.copy(target).addScaledVector(forward,distance).addScaledVector(side,Math.sin(t*.26)*distance*.12);
- cam.position.y+=single?.14:distance*.11;
- cam.fov=36;cam.lookAt(target);cam.updateProjectionMatrix();
+// Keep a stable shot while the cast moves. Only probe solid scenery at
+// intervals, not on every render or on every orbit-camera interaction.
+export function makeDirector(stage,start){
+ const cam=stage.camera, ray=new T.Raycaster(), up=new T.Vector3(0,1,0);
+ const direction=new T.Vector3(), projected=new T.Vector3();
+ let last=-Infinity,next=-Infinity,shot=-1,focus=null,angle=0,wide=false;
+ const center=new T.Vector3(),goal=new T.Vector3();
+ let distance=0,desired=0,blockedSince=null,rescue=false;
+ let solids=[],venue,refresh=-Infinity;
+ function blocked(origin,point){
+   direction.subVectors(point,origin);
+   ray.far=direction.length()-.12;
+   ray.near=.01;
+   ray.set(origin,direction.normalize());
+   for(const mesh of solids){
+     if(!mesh.visible || !mesh.layers.test(cam.layers))continue;
+     if(ray.intersectObject(mesh,false).length)return true;
+   }
+   return false;
+ }
+ const toward=new T.Vector3(),side=new T.Vector3(),eye=new T.Vector3(),target=new T.Vector3();
+ function view(p,d,pan,lift){
+   return eye.copy(p).addScaledVector(toward,d).addScaledVector(side,pan*d).addScaledVector(up,lift);
+ }
+ function clear(m,from,cast){
+   const p=m.hips,dx=p.x-from.x,dz=p.z-from.z;
+   const len=dx*dx+dz*dz;
+   for(const b of cast){
+     if(b===m)continue;
+     const x=b.hips.x-from.x,z=b.hips.z-from.z;
+     const k=(dx*x+dz*z)/len;
+     if(k>0 && k<.96 && (x-k*dx)**2+(z-k*dz)**2<.40**2 &&
+        b.hips.y+.82>from.y+(p.y+.52-from.y)*k)return false;
+   }
+   return true;
+ }
+ function direct(t,broadcast=false){
+   const dt=t-last,jump=dt<0 || dt>.4;
+   last=t;
+   if(jump){next=refresh=-Infinity;shot=-1;blockedSince=null;rescue=false;}
+   if(broadcast && t<next && !rescue)return;
+   const all=[...stage.members.values()].filter(m=>m.present && m.drawn);
+   if(!all.length)return;
+   toward.copy(stage.audience).setY(0).normalize();
+   side.crossVectors(up,toward);
+   const beat=Math.floor((t-start)/7);
+   const inspect=t>=next || !broadcast && beat!==shot;
+   if(inspect){
+     next=t+.24;
+     if(venue!==stage.venue || t>=refresh){
+       venue=stage.venue;refresh=t+2;solids=[];
+       venue?.traverseVisible(n=>{
+         if(n.isMesh && !n.isSkinnedMesh && !n.material?.transparent && n.material?.visible!==false)solids.push(n);
+       });
+     }
+     if(broadcast){
+       cam.updateMatrixWorld();
+       const seen=all.some(m=>{
+         target.copy(m.hips);target.y+=.5;
+         projected.copy(target).project(cam);
+         return Math.abs(projected.x)<1.02 && Math.abs(projected.y)<1.1 &&
+            Math.abs(projected.z)<1 && !blocked(cam.position,target);
+       });
+       if(seen){blockedSince=null;rescue=false;return;}
+       if(blockedSince===null)blockedSince=t;
+       if(t-blockedSince<.55)return;
+       rescue=true;
+     }
+     // Waiting performers can be animated in the wings behind speakers.
+     // Include a wide formation when everyone is actually on the floor.
+     // A gap between the main formation and a cluster waiting in
+     // the wings distinguishes entrances from a continuous wide line.
+     const sorted=all.slice().sort((a,b)=>Math.abs(a.hips.dot(side))-Math.abs(b.hips.dot(side)));
+     const gap=sorted.findIndex((m,i)=>i>0 && Math.abs(m.hips.dot(side))>4.8 &&
+       Math.abs(m.hips.dot(side))-Math.abs(sorted[i-1].hips.dot(side))>2.25);
+     const front=gap>0?sorted.slice(0,gap):all;
+     const origin=view(new T.Vector3(0,1.3,0),8,0,1.1);
+     const visible=front.filter(m=>!blocked(origin,target.copy(m.hips).addScaledVector(up,.45)));
+     const cast=visible.length?visible:front;
+     const cut=beat!==shot || !!focus && !cast.includes(focus);
+     if(cut){wide=beat===shot;focus=null;shot=beat;}
+     const single=!broadcast && beat%3===1 && !wide;
+     if(single){
+       const candidates=cast.slice().sort((a,b)=>score(b)-score(a));
+       function score(m){
+         const lip=stage.lips.sample(m.source??m.cid,t);
+         return (m===focus?20:0)+(lip?.some((x,i)=>i<5 && x>.2)?2:0)
+           +m.hips.dot(toward)-Math.abs(m.hips.dot(side))*.25;
+       }
+       let found=false;
+       for(const m of candidates){
+         if(focus && focus!==m)continue;
+         target.copy(m.hips);target.y+=.38;
+         for(const a of focus?[angle]:[0,-.32,.32]){
+           view(target,2.35,a,.18);
+           if(!clear(m,eye,all) || blocked(eye,target) ||
+              blocked(eye,projected.copy(target).addScaledVector(up,.23)))continue;
+           focus=m;angle=a;found=true;break;
+         }
+         if(found)break;
+       }
+       // Once a close shot becomes obstructed, hold the wide shot until
+       // the next cut rather than repeatedly jumping between performers.
+       if(!found){focus=null;wide=true;}
+     }else focus=null;
+     if(!focus){
+       let lo=Infinity,hi=-Infinity,near=-Infinity,far=Infinity,y=0;
+       for(const m of cast){
+         const x=m.hips.dot(side),z=m.hips.dot(toward);
+         lo=Math.min(lo,x);hi=Math.max(hi,x);near=Math.max(near,z);far=Math.min(far,z);y+=m.hips.y;
+       }
+       const p=side.clone().multiplyScalar((lo+hi)/2).addScaledVector(toward,(near+far)/2);
+       p.y=y/cast.length+.06;
+       const d=(near-far)/2+Math.max(3.95,((hi-lo)/2+.92)/(.31*Math.max(.5,cam.aspect)));
+       goal.copy(p);desired=d;
+       if(jump || cut || !distance){center.copy(p);distance=d;}
+       angle=0;
+       for(const pan of [0,-.14,.14]){
+         if(!blocked(view(center,distance,pan,distance*.16),center)){angle=pan;break;}
+       }
+     }
+   }
+   if(broadcast && !rescue)return;
+   if(focus){
+     target.copy(focus.hips);target.y+=.38;
+     view(target,2.35,angle,.18);
+   }else{
+     const blend=1-Math.exp(-Math.max(0,dt)*6);
+     center.lerp(goal,blend);
+     distance+=(desired-distance)*(desired>distance?1-Math.exp(-Math.max(0,dt)*12):blend);
+     target.copy(center);
+     view(target,distance,angle,distance*.16);
+   }
+   cam.up.copy(up);cam.position.copy(eye);cam.lookAt(target);
+   stage.controls.target.copy(target);
+   cam.fov=36;cam.updateProjectionMatrix();
+ }
+ return direct;
 }
