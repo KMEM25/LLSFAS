@@ -517,7 +517,8 @@
         bend=Math.max(bend,Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span)));
       }
       const mix=T.MathUtils.smoothstep(bend,.48,1.15);
-      const angle=Math.min(1.49,Math.max(0,bend-.06)*1.18);
+      const doubleBend=T.MathUtils.smoothstep(Math.min(capsules[0].forward,capsules[2].forward),.17,.30);
+      const angle=Math.min(1.49,Math.max(0,bend-.06)*1.18)-.21*doubleBend;
       const cos=Math.cos(angle),sin=Math.sin(angle);
       for(const {attr,verts,back,fitted,seams} of panels){
         for(let index=0;index<verts.length;index++){
@@ -582,7 +583,9 @@
             // clearance at the hip crease.
             // Keep the upper side seam above the thigh on a deep kneel.
             const crease=.035*(1-T.MathUtils.smoothstep(depth,.04,.17));
-            const drop=(.37*Math.max(0,depth-.055)-crease)*sin;
+            // When both knees fold, keep the free hem closer to the legs.
+            const drop=(.37*Math.max(0,depth-.055)-crease)*sin
+              +doubleBend*Math.min(.043,Math.max(0,depth-.09)*.36);
             tmp.addScaledVector(down,drop).addScaledVector(front,-drop*.24);
             v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap);
           }

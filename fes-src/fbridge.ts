@@ -317,7 +317,7 @@ export function makeDirector(stage,start,item){
    if(jump){next=refresh=-Infinity;shot=-1;blockedSince=null;rescue=false;}
    if(broadcast && t<next && !rescue)return;
    const all=[...stage.members.values()].filter(m=>m.present && m.drawn);
-   if(!all.length)return;
+   if(!all.length && !plan)return;
    toward.copy(stage.audience).setY(0).normalize();
    side.crossVectors(up,toward);
    const local=(t-start)*10;
@@ -339,6 +339,7 @@ export function makeDirector(stage,start,item){
      shot=beat;focus=tracking=preset=null;wide=false;
      return;
    }
+   if(!all.length)return;
    const close=kind===2;
    const range=close?2.1-.07*pct:2.95-.10*pct;
    const inspect=t>=next || !broadcast && beat!==shot;
@@ -459,7 +460,17 @@ export function makeDirector(stage,start,item){
      distance+=T.MathUtils.clamp(delta*blend,-step*distance*.09,step*distance*.18);
      target.copy(center);
      const crane=kind===4;
-     const pull=distance*(1+(crane ? .065:.025)*(1-pct));
+     // Respect the current horizontal span while a duet separates.
+     // Smooth zoom alone may lag behind both dancers during a fast split.
+     let fit=0;
+     if(all.length===2 && !broadcast){
+       const halfWidth=Math.tan(Math.PI/10)*cam.aspect;
+       for(const m of all){
+         direction.subVectors(m.hips,target);
+         fit=Math.max(fit,(Math.abs(direction.dot(side))+.42)/Math.max(.15,halfWidth)+direction.dot(toward));
+       }
+     }
+     const pull=Math.max(fit,distance*(1+(crane ? .065:.025)*(1-pct)));
      view(target,pull,angle+drift*.07,pull*(crane ? .28-.12*pct:.14));
    }
    cam.up.copy(up);cam.position.copy(eye);cam.lookAt(target);
