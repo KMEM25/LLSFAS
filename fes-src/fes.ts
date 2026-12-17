@@ -59,6 +59,15 @@ export function create(container,root,item) {
      if(run!==serial)return;
      let rigError;
      stage.onRig=(cid,rig)=>{
+       // Tsuzuri's March 2024 GLB has an extra Model offset above the
+       // humanoid root. The motion solver already supplies world-space hips.
+       if(rig.model.getObjectByName('3d_costume_3018102201')){
+         const model=rig.model.getObjectByName('Model');
+         if(model && Math.abs(model.position.y-.849063)<.001){
+           model.position.set(0,0,0);
+           model.updateMatrix();
+         }
+       }
        const sub=substitutes.get(cid);
        if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls)}catch(e){rigError=e;throw e}}
      };
@@ -82,5 +91,3 @@ export function create(container,root,item) {
    diagnostics(){return stage?.diagnostics()}
  }
 }
-
-
