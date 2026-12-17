@@ -80,6 +80,8 @@ async function api(path, options) {
 async function staticPerformance(songId, lineup, signal, priority, onProgress) {
   const options = {signal, priority};
   onProgress({type: "checking"});
+  // The tutorial entry shares the full nine-member song and stage with 10001.
+  if (songId === 9999) songId = 10001;
   const [info, project] = await Promise.all([
     api("/api/song/" + songId, options),
     api("/api/project/" + songId + ".json", options),
@@ -90,7 +92,11 @@ async function staticPerformance(songId, lineup, signal, priority, onProgress) {
     const actor = project.performers.find(item => item.position === info.positions[index]);
     if (!actor) throw new Error(tr("편성을 불러오지 못했습니다."));
     if (actor.memberId === slot.member && actor.costumeId === slot.costume && slot.board !== false) return;
-    const key = slot.costume + (slot.board === false ? "-off" : "");
+    const member = members.get(slot.member);
+    const costume = costumes.get(slot.costume);
+    const borrowed = costume.member !== member.id;
+    const base = borrowed ? member.costumes[0] : costume;
+    const key = base.id + (slot.board === false && base.boardOff ? "-off" : "");
     const model = await api("/api/actor/" + key + ".json", options);
     if (model.memberId !== slot.member) throw new Error(tr("편성을 불러오지 못했습니다."));
     if (model.hasu) {
@@ -98,6 +104,12 @@ async function staticPerformance(songId, lineup, signal, priority, onProgress) {
     } else {
       actor.dance = {glb: actor.glb, clips: actor.rig.clips.filter(c => c.sourceRole !== "facial")};
       model.rig.clips = model.rig.clips.filter(c => c.sourceRole === "facial").concat(actor.dance.clips);
+    }
+    if (borrowed) {
+      const outfit = await api("/api/actor/" + costume.id + ".json", options);
+      if (!outfit.glb || model.hasu) throw new Error(tr("편성을 불러오지 못했습니다."));
+      actor.outfit = outfit.glb;
+      model.costumeId = costume.id;
     }
     Object.assign(actor, model);
   }
@@ -413,6 +425,10 @@ function preview(item) {
   $("preview-artist").textContent = [artistLabel(item), tr(songKinds[item.kind]), item.slots && tr("멤버 {n}인", {n: item.slots})]
     .filter(Boolean).join(" · ");
   setCover($("preview-cover"), item.id);
+  const stage = $("preview-stage");
+  stage.hidden = !stageIds[item.id];
+  stage.onerror = () => { stage.hidden = true; };
+  if (!stage.hidden) stage.src = dataUrl("/api/stage/" + stageIds[item.id] + ".jpg");
   for (const card of $("songs").children) {
     card.setAttribute("aria-pressed", String(Number(card.dataset.song) === item.id));
   }
@@ -779,7 +795,7 @@ function pickerFilters() {
   } else {
     $("costume-own").setAttribute("aria-pressed", String(!picker.other));
     $("costume-other").setAttribute("aria-pressed", String(picker.other));
-    $("costume-other").hidden = staticLibrary || member.source === "hasu";
+    $("costume-other").hidden = member.source === "hasu";
     $("costume-filter-open").hidden = !picker.other;
     $("costume-filter-open").setAttribute("aria-expanded", String(picker.other && picker.filterOpen));
     $("costume-filter-members").hidden = !picker.other || !picker.filterOpen;
@@ -806,7 +822,7 @@ function storedLineup(info = song) {
       || (info.id === 12086 ? localStorage.getItem("sifas-mv-lineup-v1") : null));
     if (Array.isArray(saved) && saved.length === info.default.length
         && saved.every(({ member, costume }) => members.has(member) && costumes.has(costume)
-          && (!staticLibrary || costumes.get(costume).member === member))
+          && (costumes.get(costume).member === member || (!members.get(member).source && !costumes.get(costume).source)))
         && !saved.every(({ member, costume, board }, index) =>
           board !== false && member === info.previousDefault?.[index]?.member && costume === info.previousDefault?.[index]?.costume)) {
       return saved.map(({member, costume, board}) => ({

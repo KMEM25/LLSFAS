@@ -934,6 +934,7 @@
       record.spotlightArea?.dispose();
       record.areaTemplate?.dispose();
       if (record.materials) record.materials.dispose();
+      record.outfitMaterials?.dispose();
       record.penlight?.dispose();
       record.stageFlash?.dispose();
       record.stageMaterial?.dispose();
@@ -1222,7 +1223,7 @@
         return JSON.stringify([spec.glb, "animated"]);
       }
       if (entry.group !== actors) return spec.glb;
-      return JSON.stringify([spec.id, spec.position, spec.glb, spec.transform, spec.rig, spec.motion, spec.hasu]);
+      return JSON.stringify([spec.id, spec.position, spec.glb, spec.transform, spec.rig, spec.motion, spec.hasu, spec.outfit]);
     }
 
     function selectStageTake(record, spec, value) {
@@ -1301,6 +1302,56 @@
       } finally {
         release(source.scene);
       }
+    }
+
+    async function attachOutfit(record, url, signal) {
+      const bytes = await modelBytes(url, signal);
+      const donor = await new Promise((resolve, reject) => new T.GLTFLoader().parse(bytes, "", resolve, reject));
+      const bones = new Map();
+      const boneName = node => node.userData.originalName || node.name.replace(/__\d+$/, "");
+      const body = node => node.isMesh && (node.name === "Body" ||
+        [].concat(node.material).some(material => /_body(?:\b|_)/i.test(material.name)));
+      const original = [];
+      record.root.traverse(node => {
+        if (node.isBone) bones.set(boneName(node), node);
+        if (body(node)) original.push(node);
+      });
+      const clothing = [];
+      donor.scene.traverse(node => {
+        if (body(node)) clothing.push(node);
+        else if (node.isMesh) node.layers.disableAll();
+      });
+      if (!original.length || !clothing.length || !bones.has("Head")) {
+        release(donor.scene);
+        throw new Error("Incompatible outfit skeleton");
+      }
+      // Keep the wearer's animated face, hair, eyes and head accessories together.
+      // Only the donor body is drawn. Bind it to the wearer's live bone objects,
+      // including the neck seam, and retain garment-only chains under their anchors.
+      record.root.add(donor.scene);
+      record.outfitMaterials = global.SifasMaterial.apply(donor.scene, renderer, {
+        parser: donor.parser, enabled: true, rimlight: true, onChange: requestDraw,
+        liveMember: true, nativeMemberDepth: true, releaseParserAfterLoad: true,
+      });
+      await record.outfitMaterials.ready;
+      const mapped = new Map();
+      function bindBone(bone) {
+        if (mapped.has(bone)) return mapped.get(bone);
+        const target = bones.get(boneName(bone)) || bone;
+        mapped.set(bone, target);
+        if (target === bone && bone.parent?.isBone) {
+          const parent = bindBone(bone.parent);
+          if (parent !== bone.parent) parent.add(bone);
+        }
+        return target;
+      }
+      const skeletons = new Set();
+      for (const mesh of clothing) {
+        mesh.frustumCulled = false;
+        if (mesh.skeleton) skeletons.add(mesh.skeleton);
+      }
+      for (const skeleton of skeletons) skeleton.bones = skeleton.bones.map(bindBone);
+      for (const mesh of original) mesh.layers.disableAll();
     }
 
     async function buildRecord(entry, bytes, active, signal) {
@@ -1510,6 +1561,7 @@
           record.hasuRig = global.HasunosoraRig.create(T, record.root, external.scene, definition, expressions,
             record.facialEvents, record.position);
         } else if (entry.group === actors && record.materials) {
+          if (entry.spec.outfit) await attachOutfit(record, entry.spec.outfit, signal);
           record.skinBounds = skinBounds(T, record.root);
         }
         ready = true;
@@ -1720,7 +1772,7 @@
             playbackFrame(currentTime);
           }
         } catch (error) {
-          if ((entry.spec.hasu || entry.spec.dance) && active()) throw error;
+          if ((entry.spec.hasu || entry.spec.dance || entry.spec.outfit) && active()) throw error;
           if (!signal.aborted && !disposed && options && options.onError) options.onError(error.message);
         }
         report({ done: index + 1, total: entries.length });
@@ -2394,6 +2446,7 @@
         const memberLight = heldLiveLighting(record, "member", lighting?.member(record.position),
           (time) => lightingAt(time, lighting)?.member(record.position), lighting);
         record.materials?.setLiveLighting?.(memberLight);
+        record.outfitMaterials?.setLiveLighting?.(memberLight);
         record.hasuRig?.setLighting(memberLight, lights[1].color);
         record.physics?.restorePose();
         record.constraints?.restorePose();

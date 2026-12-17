@@ -141,7 +141,7 @@ function localName(item) {
 const groupLabels = {1: "μ’s", 2: "Aqours", 3: "니지가사키", 4: "하스노소라"};
 const staticText = {
   "brand-label": "스쿠스타 MV 뷰어", "language-label": "언어", "library-title": "곡 목록",
-  "search-label": "곡 또는 유닛 검색", "open-song-filters": "필터", "open-lineup": "유닛 편성",
+  "search-label": "곡 또는 유닛 검색", "open-song-filters": "필터", "open-lineup": "재생",
   "back-library": "‹ 곡 목록", "back-lineup": "유닛 편성", "volume-label": "음량", "camera-reset": "시점 초기화",
   "lineup-title": "유닛 편성", reset: "기본 편성", apply: "▶ MV 보기", "picker-search-label": "선택 항목 검색",
   "costume-own": "내 의상", "costume-other": "다른 멤버 의상", "costume-filter-open": "필터",

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>스쿠스타 MV 뷰어</title>
-<link rel="stylesheet" href="./style.css?v=13">
+<link rel="stylesheet" href="./style.css?v=15">
 <script defer src="./engine/vendor/three-r128/three.min.js"></script>
 <script defer src="./engine/vendor/three-r128/OrbitControls.js"></script>
 <script defer src="./engine/vendor/three-r128/GLTFLoader.js"></script>
@@ -126,12 +126,13 @@
 <script defer src="./engine/mv-studio-transparent-sort.js"></script>
 <script defer src="./engine/mv-studio-opaque-sort.js"></script>
 <script defer src="./engine/mv-studio-asset-dump.js"></script>
-<script defer src="./engine/mv-studio-scene.js?v=6"></script>
+<script defer src="./engine/mv-studio-scene.js?v=7"></script>
 <script defer src="./engine/mv-studio-playback-clock.js"></script>
 <script defer src="./config.js?v=3"></script>
 <script defer src="./hasu-rig.js?v=8"></script>
-<script defer src="./ui-language.js?v=4"></script>
-<script defer src="./app.js?v=17"></script>
+<script defer src="./ui-language.js?v=5"></script>
+<script defer src="./engine/stages.js"></script>
+<script defer src="./app.js?v=18"></script>
 </head>
 <body>
 <header><div class="shell top">
@@ -160,14 +161,15 @@
   </div>
   <div class="library-deck">
     <section id="song-preview" class="song-preview" aria-labelledby="preview-title" hidden>
-      <div class="cover preview-cover"><img id="preview-cover" alt=""></div>
+      
       <div class="preview-details">
         <p id="preview-artist"></p>
         <h2 id="preview-title"></h2>
+        <div class="stage-art"><img id="preview-stage" alt=""><div class="cover preview-cover"><img id="preview-cover" alt=""></div></div>
         <div class="preview-playback">
           <span id="preview-status" role="status"></span>
         </div>
-        <button id="open-lineup" type="button">유닛 편성 <span aria-hidden="true">›</span></button>
+        <button id="open-lineup" type="button">재생 <span aria-hidden="true">▶</span></button>
       </div>
     </section>
     <div class="song-shelf">
