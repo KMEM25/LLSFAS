@@ -517,7 +517,7 @@
         bend=Math.max(bend,Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span)));
       }
       const mix=T.MathUtils.smoothstep(bend,.48,1.15);
-      const angle=Math.min(1.55,Math.max(0,bend-.06)*1.25);
+      const angle=Math.min(1.49,Math.max(0,bend-.06)*1.18);
       const cos=Math.cos(angle),sin=Math.sin(angle);
       for(const {attr,verts,back,fitted,seams} of panels){
         for(let index=0;index<verts.length;index++){
@@ -578,6 +578,10 @@
             const dy=Math.min(depth,length+.015)+.16,dz=tmp.subVectors(p,center).dot(front)-verts[index].pivotZ;
             tmp.copy(p).addScaledVector(down,dy*(cos-1)-dz*sin)
               .addScaledVector(front,dy*sin+dz*(cos-1));
+            // Let the distal edge bend back toward the knee while keeping
+            // clearance at the hip crease.
+            const drop=.37*Math.max(0,depth-.055)*sin;
+            tmp.addScaledVector(down,drop).addScaledVector(front,-drop*.24);
             v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap);
           }
           v.applyMatrix4(back);

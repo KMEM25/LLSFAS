@@ -12,7 +12,7 @@ function skirtPose(rig) {
  const prefix=root.name.slice(0,-9);
  const legs=['L','R'].map(side=>({
    hip:model.getObjectByName(prefix+side+'UpLeg'),
-   knee:model.getObjectByName(prefix+side+'Leg'),lift:0,spread:0
+   knee:model.getObjectByName(prefix+side+'Leg'),lift:0,spread:0,cross:0
  }));
  if(legs.some(l=>!l.hip||!l.knee))return;
  // Some exports bake the pelvis basis into each panel instead of SkirtRoot.
@@ -42,7 +42,7 @@ function skirtPose(rig) {
      joint=joint.children.find(b=>b.name.includes('_SP_')&&!b.name.startsWith('Extension_'));
      if(!joint)break;
      span+=joint.position.length();
-     if(span>.30 && !hem && !joint.name.endsWith('_End')){
+     if(span>.15 && !hem && !joint.name.endsWith('_End')){
        const axis=new T.Vector3(1,0,0).applyQuaternion(frame.clone().invert());
        hem={joint,axis,rest:joint.quaternion.clone()};
      }
@@ -59,17 +59,24 @@ function skirtPose(rig) {
    for(const l of legs){
      l.knee.updateWorldMatrix(true,false);
      dir.setFromMatrixPosition(l.knee.matrixWorld).sub(hip.setFromMatrixPosition(l.hip.matrixWorld)).transformDirection(inv).applyQuaternion(basis);
-     l.lift=Math.min(1.56,1.32*Math.max(0,Math.atan2(Math.hypot(Math.max(0,dir.z),Math.max(0,Math.abs(dir.x)-.35)),Math.max(.05,-dir.y))-.12));
+     // Keep the hem against the thigh during the descent. A sideways
+     // step opens the side panel without lifting the whole front.
+     const bend=Math.atan2(Math.max(0,dir.z),Math.max(.05,-dir.y));
+     l.lift=Math.min(1.56,Math.max(0,bend-.14)*(1+.36*T.MathUtils.smoothstep(bend,.68,1.33)));
+     // Share lift across the front only when the raised knee crosses
+     // the midline. Otherwise let the opposite pleats stay down.
+     l.cross=T.MathUtils.smoothstep(dir.x*(l===legs[0]?1:-1),.03,.25);
      l.spread=Math.max(0,Math.abs(dir.x)-.29);
    }
    const peak=Math.max(legs[0].lift,legs[1].lift);
    for(const p of panels){
      const sign=p.side==='L'?1:-1,l=legs[sign===1?0:1];
-     const lift=p.side?Math.max(l.lift,peak*.98):peak;
+     const shared=.40+(.48+.10*Math.max(legs[0].cross,legs[1].cross))*T.MathUtils.smoothstep(peak,.58,1.38);
+     const lift=p.side?Math.max(l.lift,peak*shared):peak;
      const pitch=lift*(1-.57*p.outer)*(1-.18*p.lengthBias);
      if(p.hem){
        const {joint,axis,rest}=p.hem;
-       joint.quaternion.setFromAxisAngle(axis,pitch*p.lengthBias*.68).multiply(rest);
+       joint.quaternion.setFromAxisAngle(axis,pitch*(.33-.21*Math.max(legs[0].cross,legs[1].cross)+.25*p.lengthBias)).multiply(rest);
      }
      turn.set(-pitch,0,p.side?sign*p.outer*(l.spread*.55+.04*lift):0);
      p.node.quaternion.setFromEuler(turn).premultiply(undo).multiply(p.rest);

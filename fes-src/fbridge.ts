@@ -280,6 +280,8 @@ export function makeDirector(stage,start,item){
  const direction=new T.Vector3(), projected=new T.Vector3();
  let last=-Infinity,next=-Infinity,shot=-1,focus=null,angle=0,wide=false;
  const center=new T.Vector3(),goal=new T.Vector3();
+ const aim=new T.Vector3();
+ let tracking=null;
  let distance=0,desired=0,blockedSince=null,rescue=false;
  let solids=[],venue,refresh=-Infinity;
  function blocked(origin,point){
@@ -328,7 +330,7 @@ export function makeDirector(stage,start,item){
    const pct=cue?T.MathUtils.smoothstep(local,cue[0],plan[frame+1]?.[0]??item.duration*10):0;
    const drift=(beat%2?1:-1)*(pct-.5);
    const close=kind===2;
-   const range=close?1.65-.17*pct:2.82-.27*pct;
+   const range=close?2.1-.07*pct:2.95-.10*pct;
    const inspect=t>=next || !broadcast && beat!==shot;
    if(inspect){
      next=t+.24;
@@ -363,7 +365,7 @@ export function makeDirector(stage,start,item){
      const visible=front.filter(m=>!blocked(origin,target.copy(m.hips).addScaledVector(up,.45)));
      const cast=visible.length?visible:front;
      const cut=beat!==shot || !!focus && !cast.includes(focus);
-     if(cut){wide=beat===shot;focus=null;shot=beat;}
+     if(cut){tracking=null;wide=beat===shot;focus=null;shot=beat;}
      preset=null;
      if(kind===5 && !broadcast && !wide){
        const pose=april[cast.length<=3?1:0];
@@ -389,7 +391,7 @@ export function makeDirector(stage,start,item){
          if(focus && focus!==m)continue;
          target.copy(m.hips);target.y+=close ? .48:.26;
          for(const a of focus?[angle]:[0,-.32,.32]){
-           view(target,range,a+drift*.13,.12);
+           view(target,range,a+drift*.065,.12);
            if(!clear(m,eye,all) || blocked(eye,target) ||
               blocked(eye,projected.copy(target).addScaledVector(up,.23)))continue;
            focus=m;angle=a;found=true;break;
@@ -422,19 +424,33 @@ export function makeDirector(stage,start,item){
      }
    }
    if(broadcast && !rescue)return;
+   if(!focus)tracking=null;
    if(preset){
      eye.fromArray(preset);target.copy(eye).addScaledVector(presetAim,preset[2]);
    }else if(focus){
      target.copy(focus.hips);target.y+=close ? .48 : .26;
-     view(target,range,angle+drift*.13,.12);
+     // Lock out small dance bounces. Pan faster than we tilt, and
+     // restart on cuts so a new subject never inherits the previous aim.
+     if(jump || tracking!==focus){aim.copy(target);tracking=focus;}
+     const step=Math.max(0,dt),follow=1-Math.exp(-step*8);
+     aim.x+=(target.x-aim.x)*follow;
+     aim.z+=(target.z-aim.z)*follow;
+     const dy=target.y-aim.y;
+     const tilt=Math.sign(dy)*Math.max(0,Math.abs(dy)-.085)*(1-Math.exp(-step*3));
+     aim.y+=T.MathUtils.clamp(tilt,-step*.48,step*.48);
+     target.copy(aim);
+     view(target,range,angle+drift*.065,.12);
    }else{
-     const blend=1-Math.exp(-Math.max(0,dt)*6);
+     const step=Math.max(0,dt),blend=1-Math.exp(-step*3);
+     const height=center.y;
      center.lerp(goal,blend);
-     distance+=(desired-distance)*(desired>distance?1-Math.exp(-Math.max(0,dt)*12):blend);
+     center.y=height+T.MathUtils.clamp((goal.y-height)*(1-Math.exp(-step*1.6)),-.28*step,.28*step);
+     const delta=desired-distance;
+     distance+=T.MathUtils.clamp(delta*blend,-step*distance*.09,step*distance*.18);
      target.copy(center);
      const crane=kind===4;
-     const pull=distance*(1+(crane ? .18:.06)*(1-pct));
-     view(target,pull,angle+drift*.13,pull*(crane ? .38-.25*pct:.14));
+     const pull=distance*(1+(crane ? .065:.025)*(1-pct));
+     view(target,pull,angle+drift*.07,pull*(crane ? .28-.12*pct:.14));
    }
    cam.up.copy(up);cam.position.copy(eye);cam.lookAt(target);
    stage.controls.target.copy(target);
