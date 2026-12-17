@@ -15,14 +15,41 @@ function skirtPose(rig) {
    knee:model.getObjectByName(prefix+side+'Leg'),lift:0,spread:0
  }));
  if(legs.some(l=>!l.hip||!l.knee))return;
+ // Some exports bake the pelvis basis into each panel instead of SkirtRoot.
+ const canonical=new T.Quaternion(-.5,-.5,-.5,.5);
+ const basis=canonical.invert().multiply(root.quaternion);
+ const undo=basis.clone().invert();
  const panels=[];
  for(const node of root.children){
-   const match=/_RC_([LR]?)Skirt(Front|Side)(\d+)/.exec(node.name);
+   const match=/_RC_([LR]?)Skirt(Front|Side)(\d+)/.exec(node.name) || /_RC_(F|L|R)Skirt(\d*)$/.exec(node.name);
    if(!match)continue;
    let recorded=false;
    node.traverse(b=>{if(rig.sub.rotate.includes(b)||rig.sub.move.includes(b))recorded=true});
    if(recorded)continue;
-   panels.push({node,rest:node.quaternion.clone(),side:match[1],outer:match[2]==='Side'?1:+match[3]>1 ? .55 : 0});
+   // Numbered panels run from front to back in sets of three to six.
+   const side=match[1]==='F'?'':match[1];
+   let outer=match[2]==='Side'?1:+match[3]>1 ? .55 : 0;
+   if(side && match[3]===undefined){
+     const anchor=node.position.clone().applyQuaternion(basis);
+     if(anchor.z<-.015)continue;
+     outer=1-T.MathUtils.smoothstep(anchor.z,.012,.058);
+   }
+   // Long pleats drape past the knee. Cancel part of the lift at the
+   // distal joint in its own rest frame, without changing any bone length.
+   let joint=node,span=0,hem;
+   const frame=basis.clone().multiply(node.quaternion);
+   while(joint){
+     joint=joint.children.find(b=>b.name.includes('_SP_')&&!b.name.startsWith('Extension_'));
+     if(!joint)break;
+     span+=joint.position.length();
+     if(span>.30 && !hem && !joint.name.endsWith('_End')){
+       const axis=new T.Vector3(1,0,0).applyQuaternion(frame.clone().invert());
+       hem={joint,axis,rest:joint.quaternion.clone()};
+     }
+     frame.multiply(joint.quaternion);
+   }
+   panels.push({node,rest:basis.clone().multiply(node.quaternion),side,outer,hem,
+     lengthBias:T.MathUtils.smoothstep(span,.38,.53)});
  }
  if(!panels.length)return;
  const inv=new T.Matrix4(),dir=new T.Vector3(),hip=new T.Vector3(),turn=new T.Euler();
@@ -31,7 +58,7 @@ function skirtPose(rig) {
    inv.copy(root.matrixWorld).invert();
    for(const l of legs){
      l.knee.updateWorldMatrix(true,false);
-     dir.setFromMatrixPosition(l.knee.matrixWorld).sub(hip.setFromMatrixPosition(l.hip.matrixWorld)).transformDirection(inv);
+     dir.setFromMatrixPosition(l.knee.matrixWorld).sub(hip.setFromMatrixPosition(l.hip.matrixWorld)).transformDirection(inv).applyQuaternion(basis);
      l.lift=Math.min(1.56,1.32*Math.max(0,Math.atan2(Math.hypot(Math.max(0,dir.z),Math.max(0,Math.abs(dir.x)-.35)),Math.max(.05,-dir.y))-.12));
      l.spread=Math.max(0,Math.abs(dir.x)-.29);
    }
@@ -39,8 +66,13 @@ function skirtPose(rig) {
    for(const p of panels){
      const sign=p.side==='L'?1:-1,l=legs[sign===1?0:1];
      const lift=p.side?Math.max(l.lift,peak*.98):peak;
-     turn.set(-lift*(1-.57*p.outer),0,p.side?sign*p.outer*(l.spread*.55+.04*lift):0);
-     p.node.quaternion.setFromEuler(turn).multiply(p.rest);
+     const pitch=lift*(1-.57*p.outer)*(1-.18*p.lengthBias);
+     if(p.hem){
+       const {joint,axis,rest}=p.hem;
+       joint.quaternion.setFromAxisAngle(axis,pitch*p.lengthBias*.68).multiply(rest);
+     }
+     turn.set(-pitch,0,p.side?sign*p.outer*(l.spread*.55+.04*lift):0);
+     p.node.quaternion.setFromEuler(turn).premultiply(undo).multiply(p.rest);
    }
  };
 }

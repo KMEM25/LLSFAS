@@ -443,7 +443,7 @@
         const weights=[T.MathUtils.smoothstep(side,-.85,.1),T.MathUtils.smoothstep(-side,-.85,.1)];
         const radius=radial.dot(p)-radial.dot(center);
         const lateral=radial.dot(left), facing=radial.dot(front);
-        verts.push({i,p,radial,weights,lateral,facing,depth,radius,room,a,b:(a+1)%8,f:sector-a,w,thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
+        verts.push({pivotZ:radial.dot(front)*.076,wrap:T.MathUtils.smoothstep(facing,-.65,.30),i,p,radial,weights,lateral,facing,depth,radius,room,a,b:(a+1)%8,f:sector-a,w,thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
       }
       if(!verts.length)return;
       const attr=position.clone();
@@ -509,6 +509,16 @@
         cap.z1=Math.max(cap.a.z,cap.b.z)+cap.radius;
         cap.inv=1/Math.max(1e-6,cap.dir.lengthSq());
       }
+      // A horizontal thigh needs the front panel to turn over the knee.
+      // Rotating about the waistband avoids stretching it by a full leg length.
+      let bend=0;
+      for(let j=0;j<4;j+=2){
+        const c=capsules[j];
+        bend=Math.max(bend,Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span)));
+      }
+      const mix=T.MathUtils.smoothstep(bend,.48,1.15);
+      const angle=Math.min(1.55,Math.max(0,bend-.06)*1.25);
+      const cos=Math.cos(angle),sin=Math.sin(angle);
       for(const {attr,verts,back,fitted,seams} of panels){
         for(let index=0;index<verts.length;index++){
           const {i,p,radial,w,thigh,shin,a,b,f,room,weights,leftW,rightW,frontW,backW,depth}=verts[index];
@@ -563,6 +573,12 @@
             const normal=tmp.dot(radial);
             const reach=Math.sqrt(cap.radius*cap.radius-r2+normal*normal);
             v.addScaledVector(radial,w*Math.min(.075,reach-normal));
+          }
+          if(mix && verts[index].wrap){
+            const dy=Math.min(depth,length+.015)+.16,dz=tmp.subVectors(p,center).dot(front)-verts[index].pivotZ;
+            tmp.copy(p).addScaledVector(down,dy*(cos-1)-dz*sin)
+              .addScaledVector(front,dy*sin+dz*(cos-1));
+            v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap);
           }
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
