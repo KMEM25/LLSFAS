@@ -1,0 +1,227 @@
+(() => {
+  const t = (ko, ja, en) => ({ko, ja, en})[language] || ko;
+  const dialog = $("team-dialog"), content = $("team-content");
+  const slots = $("slots");
+  const make = (tag, text) => {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  function button(label, action) {
+    const b = make("button", label);
+    b.type = "button";
+    b.onclick = action;
+    return b;
+  }
+  let first = null;
+  window.clearSwap = () => {
+    first = null;
+    slots.querySelectorAll(".picked,.target").forEach(el => el.classList.remove("picked","target"));
+  };
+  function swap(a,b) {
+    if (busy || a === b) return clearSwap();
+    [draft[a],draft[b]] = [draft[b],draft[a]];
+    renderLineup(draft);
+    slots.children[b].querySelector(".handle").focus({preventScroll:true});
+  }
+  window.formationHandle = (index,title) => {
+    const h = button("", () => {
+      if (first !== null) return swap(first,index);
+      first = index;
+      h.parentElement.classList.add("picked");
+    });
+    h.className = "handle";
+    h.textContent = (song.center[index] ? "★ " : "⠿ ") + (index+1);
+    h.title = title.textContent;
+    h.setAttribute("aria-label", title.textContent+" · "+t("위치 교환","入れ替え","Swap"));
+    dragFrom(h,index);
+    return h;
+  };
+  function dragFrom(h,index) {
+    let start, target, dragged;
+    h.ondragstart = () => false;
+    h.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      start = [e.clientX,e.clientY];
+      dragged = false;
+      h.setPointerCapture(e.pointerId);
+    };
+    h.onpointermove = e => {
+      if (!start || !h.hasPointerCapture(e.pointerId)) return;
+      if (Math.hypot(e.clientX-start[0],e.clientY-start[1]) < 6 && !dragged) return;
+      if (!dragged) {clearSwap(); dragged = true; h.parentElement.classList.add("picked");}
+      target?.classList.remove("target");
+      target = document.elementFromPoint(e.clientX,e.clientY)?.closest("#slots .slot");
+      target?.classList.add("target");
+    };
+    h.onpointerup = () => {
+      start = null;
+      if (!dragged) return;
+      const dest = Array.from(slots.children).indexOf(target);
+      if (dest >= 0 && dest !== index) swap(index,dest);
+      else renderLineup(draft);
+    };
+    h.onpointercancel = () => {start = null;clearSwap();};
+  }
+  window.dragMember = dragFrom;
+  slots.addEventListener("click",e=>{if (!e.target.closest(".handle")) clearSwap();},true);
+  function open(id) {
+    clearSwap();
+    content.replaceChildren();
+    $("team-title").textContent = $(id).textContent;
+    if (!dialog.open) dialog.showModal();
+  }
+  $("team-close").onclick = () => dialog.close();
+  $("sets").onclick = () => {
+    open("sets");
+    const sets = new Map();
+    for (const c of costumes.values()) {
+      const key = (c.source || "native")+"|"+(c.names?.en || c.name).trim().toLowerCase();
+      if (!sets.has(key)) sets.set(key,new Map());
+      sets.get(key).set(c.member,c);
+    }
+    const select = make("select");
+    select.setAttribute("aria-label",$("sets").textContent);
+    select.add(new Option(t("곡 전용 의상","楽曲衣装","Song outfits"),"song"));
+    select.add(new Option(t("기본 의상","初期衣装","Default outfits"),"base"));
+    const options = [];
+    for (const [key,group] of sets) {
+      if (group.size < 2) continue;
+      const c = group.values().next().value;
+      options.push(new Option(localName(c)+" ("+group.size+")",key));
+    }
+    options.sort((a,b)=>a.text.localeCompare(b.text,language)).forEach(o=>select.add(o));
+    const label = make("label"), borrow = make("input");
+    borrow.type = "checkbox";
+    borrow.checked = true;
+    label.append(borrow,t("다른 멤버의 의상 허용","他のメンバーの衣装も使用","Allow borrowed outfits"));
+    const grid = make("div"), summary = make("p");
+    grid.className = "batch-grid";
+    const enabled = draft.map(()=>true);
+    const apply = button(t("일괄 적용","一括変更","Apply"),()=>{
+      renderLineup(plan);
+      dialog.close();
+    });
+    let plan;
+    function update() {
+      const pool = new Map(sets.get(select.value));
+      if (select.value === "song") {
+        for (const slot of song.default) {
+          const c = costumes.get(song.songCostumes?.[slot.member] ?? slot.costume);
+          if (c && !c.source) pool.set(c.member,c);
+        }
+      }
+      borrow.disabled = select.value === "base";
+      const chosen = draft.map(({member},i)=>{
+        if (!enabled[i]) return;
+        if (select.value === "base") return members.get(member).costumes[0];
+        if (select.value === "song" && song.songCostumes?.[member]) {
+          pool.delete(member);
+          return costumes.get(song.songCostumes[member]);
+        }
+        const own = pool.get(member);
+        pool.delete(member);
+        return own;
+      });
+      if (borrow.checked) draft.forEach(({member},i)=>{
+        if (!enabled[i] || chosen[i] || members.get(member).source) return;
+        const c = pool.values().next().value;
+        if (c && !c.source) {chosen[i]=c;pool.delete(c.member);}
+      });
+      plan = draft.map((slot,i)=>{
+        const next = {...slot};
+        if (chosen[i]) {
+          next.costume = chosen[i].id;
+          if (!canRemoveRinaBoard(chosen[i])) delete next.board;
+        }
+        return next;
+      });
+      const count = chosen.filter(Boolean).length;
+      apply.disabled = !count;
+      summary.textContent = count+" / "+draft.length+" · "+t("선택 해제 또는 미보유 시 기존 의상 유지","対象外の衣装はそのまま","Unchecked or unmatched slots keep their outfits");
+      grid.replaceChildren(...plan.map((slot,i)=>{
+        const tile = button("",()=>{enabled[i]=!enabled[i];update();});
+        const c = costumes.get(slot.costume);
+        tile.setAttribute("aria-pressed",String(enabled[i]));
+        tile.append(iconImage("costume",c),make("strong",localName(members.get(slot.member))),
+          make("small",chosen[i] ? "↳ "+localName(members.get(c.member)) : t("유지","維持","Keep")));
+        return tile;
+      }));
+    }
+    select.onchange = borrow.onchange = update;
+    content.append(select,label,summary,grid,apply);
+    update();
+  };
+  const key = "llsfas-teams-v1";
+  function teams() {
+    open("teams");
+    const notice = make("p",t("이 브라우저에 저장됩니다. 인원이 다르면 앞 슬롯부터 적용합니다.","このブラウザに保存。先頭から適用します。","Saved in this browser. Loads matching slots from the start."));
+    notice.role = "status";
+    content.append(notice);
+    let list;
+    try {
+      list = JSON.parse(localStorage.getItem(key) || "[]");
+      if (!Array.isArray(list)) throw Error();
+    } catch {notice.textContent = t("저장소 접근 실패","読み込み失敗","Storage unavailable");return;}
+    function save(next) {
+      try {localStorage.setItem(key,JSON.stringify(next));}
+      catch {notice.textContent = t("저장 실패","保存失敗","Could not save");return;}
+      teams();
+    }
+    const input = make("input");
+    input.maxLength = 40;
+    input.placeholder = t("새 편성 이름","編成名","New unit name");
+    const row = make("div");
+    row.className = "team-row";
+    row.append(input,button(t("현재 편성 저장","新規保存","Save new"),()=>{
+      save([...list,{name:input.value.trim() || localTitle(song)+" #"+(list.length+1),slots:selectedLineup()}]);
+    }));
+    content.append(row);
+    list.forEach((unit,i)=>{
+      const line = make("div");
+      line.className = "team-row";
+      const desc = make("div");
+      desc.append(make("strong",unit.name+" · "+unit.slots.length));
+      for (const slot of unit.slots) if (members.has(slot.member)) desc.append(iconImage("member",members.get(slot.member)));
+      const load = button(t("불러오기","読込","Load"),()=>{
+        if (!unit.slots.every(s=>members.has(s.member) && costumes.has(s.costume))) {
+          notice.textContent=t("누락된 의상 또는 멤버","データ不足","Missing member or outfit"); return;
+        }
+        renderLineup(draft.map((s,j)=>unit.slots[j] || s));dialog.close();
+      });
+      line.append(desc,load,button(t("덮어쓰기","上書き","Replace"),()=>{
+        if (confirm(unit.name+" · "+t("덮어쓸까요?","上書きしますか？","Replace?"))) {
+          unit.slots=selectedLineup();save(list);
+        }
+      }),button(t("복사","コピー","Copy"),()=>save([...list,{...unit,name:unit.name+" (2)"}])),
+      button(t("삭제","削除","Delete"),()=>{
+        if (confirm(unit.name+" · "+t("삭제할까요?","削除しますか？","Delete?"))) save(list.filter((_,j)=>i!==j));
+      }));
+      content.append(line);
+    });
+  }
+  $("teams").onclick = teams;
+  const rotate = make("div");
+  rotate.id = "rotate-tip";
+  $("lineup-panel").prepend(rotate);
+  function labels() {
+    rotate.textContent = t("휴대폰을 가로로 돌려 주세요. 회전 잠금도 확인해 주세요.","端末の回転ロックを解除し、横向きにしてください。","Unlock rotation and turn your phone sideways.");
+    $("teams").textContent = t("편성 저장·불러오기","編成保存・読込","Saved units");
+    $("sets").textContent = t("의상 일괄 변경","衣装一括変更","Outfit sets");
+    $("swap-tip").textContent = t("번호를 드래그하거나 두 번호를 탭해 멤버와 의상을 함께 교환하세요.  ★ 센터","番号をドラッグ、または2つタップして入れ替え。 ★ センター","Drag a number or tap two numbers to swap members with outfits.  ★ Center");
+    $("wide").title = t("가로 전체화면","横画面","Landscape fullscreen");
+    $("team-close").ariaLabel = t("닫기","閉じる","Close");
+  }
+  labels();
+  $("language").addEventListener("change",labels);
+  async function wide() {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      await screen.orientation.lock("landscape");
+    } catch { /* Mobile Safari may require manual rotation. */ }
+  }
+  $("wide").onclick = () => document.fullscreenElement ? document.exitFullscreen() : wide();
+  $("open-lineup").addEventListener("click",()=>{
+    if (matchMedia("(pointer:coarse)").matches) wide();
+  });
+})();

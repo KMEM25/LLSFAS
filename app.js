@@ -630,6 +630,7 @@ function slotButton(kind, item, index) {
   name.className = "slot-name";
   name.textContent = localName(item);
   button.append(iconImage(kind, item), name);
+  if (kind === "member") window.dragMember(button,index);
   button.addEventListener("click", () => openPicker(index, kind));
   return button;
 }
@@ -643,7 +644,7 @@ function slotControls(slot, index) {
   const member = members.get(slot.member);
   const costume = costumes.get(slot.costume);
   section.style.setProperty("--member", member.color);
-  section.append(title, slotButton("member", member, index),
+  section.append(window.formationHandle(index, title), slotButton("member", member, index),
                  slotButton("costume", costume, index));
   if (member.id === rinaId) {
     const board = document.createElement("button");
@@ -674,6 +675,7 @@ function canRemoveRinaBoard(costume) {
 }
 
 function renderLineup(lineup) {
+  window.clearSwap?.();
   draft = lineup.map((slot) => ({ ...slot }));
   $("slots").replaceChildren(...draft.map(slotControls));
   syncControls();
@@ -887,7 +889,7 @@ function storedLineup(info = song) {
 
 function syncControls() {
   $("apply").disabled = busy || !song;
-  $("reset").disabled = busy || !song;
+  $("sets").disabled = $("teams").disabled = $("reset").disabled = busy || !song;
   for (const button of $("slots").querySelectorAll("button")) {
     const index = Number(button.id.split("-").at(-1)) - 1;
     button.disabled = busy || button.classList.contains("board-toggle") && !canRemoveRinaBoard(costumes.get(draft[index]?.costume));
@@ -968,6 +970,7 @@ async function prepare(lineup) {
   if (scene && project && loadedKey === key) {
     showStep("watch");
     $("overlay").hidden = true;
+    if (matchMedia("(pointer:coarse)").matches) setViewportFullscreen(true);
     scene.resize();
     seek(0);
     $("play").focus();
@@ -1013,6 +1016,7 @@ async function prepare(lineup) {
     await new Promise((resolve) => setTimeout(resolve, 150));
     if (request.signal.aborted) return;
     $("overlay").hidden = true;
+    if (matchMedia("(pointer:coarse)").matches) setViewportFullscreen(true);
     try { localStorage.setItem(`${storageKey}:${song.id}`, JSON.stringify(lineup)); } catch { /* Optional preference. */ }
   } catch (error) {
     if (request.signal.aborted) return;
@@ -1168,7 +1172,8 @@ $("fullscreen").addEventListener("click", async () => {
     return;
   }
   try {
-    if (document.fullscreenElement) await document.exitFullscreen();
+    if (document.fullscreenElement === document.documentElement) setViewportFullscreen(true);
+    else if (document.fullscreenElement) await document.exitFullscreen();
     else await player.requestFullscreen();
   } catch {
     setViewportFullscreen(true);

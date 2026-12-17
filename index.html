@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>스쿠스타 MV 뷰어</title>
-<link rel="stylesheet" href="./style.css?v=17">
+<link rel="stylesheet" href="./style.css?v=18">
 <script defer src="./engine/vendor/three-r128/three.min.js"></script>
 <script defer src="./engine/vendor/three-r128/OrbitControls.js"></script>
 <script defer src="./engine/vendor/three-r128/GLTFLoader.js"></script>
@@ -132,7 +132,8 @@
 <script defer src="./hasu-rig.js?v=8"></script>
 <script defer src="./ui-language.js?v=5"></script>
 <script defer src="./engine/stages.js"></script>
-<script defer src="./app.js?v=20"></script>
+<script defer src="./app.js?v=21"></script>
+<script defer src="./engine/formation.js?v=1"></script>
 </head>
 <body>
 <header><div class="shell top">
@@ -180,6 +181,7 @@
 </section>
 <section id="song-view" aria-labelledby="title" hidden>
 <nav class="breadcrumbs" aria-label="감상 단계">
+  <button type="button" id="wide">⛶</button>
   <button type="button" id="back-library">‹ 곡 목록</button>
   <button type="button" id="back-lineup" hidden>유닛 편성</button>
 </nav>
@@ -231,9 +233,12 @@
 <section id="lineup-panel" class="lineup" aria-labelledby="lineup-title">
   <div class="lineup-head">
     <h2 id="lineup-title">유닛 편성</h2>
+    <button id="sets" type="button"></button>
+    <button id="teams" type="button"></button>
     <button id="reset" type="button" disabled>기본 편성</button>
   </div>
   <form id="unit">
+    <div id="swap-tip"></div>
     <div id="slots" aria-label="멤버와 의상 배치"></div>
     <div class="lineup-footer">
       <button id="apply" type="submit" disabled>▶ MV 보기</button>
@@ -243,6 +248,10 @@
 </section>
 </section>
 </main>
+<dialog id="team-dialog" aria-labelledby="team-title">
+  <div class="team-top"><h2 id="team-title"></h2><button id="team-close" type="button">×</button></div>
+  <div id="team-content"></div>
+</dialog>
 <dialog id="picker" aria-labelledby="picker-title">
   <div class="picker-head">
     <div>
