@@ -415,16 +415,48 @@ function artistLabel(item) {
 }
 
 const shelf = $("songs").parentElement;
-function centerSong(smooth = false) {
-  const selected = $("songs").querySelector('[aria-pressed="true"]');
-  if (!selected || !shelf.clientHeight) return;
-  const offset = selected.getBoundingClientRect().top - shelf.getBoundingClientRect().top;
-  shelf.scrollTo({top: shelf.scrollTop + offset + (selected.offsetHeight - shelf.clientHeight) / 2,
-    behavior: smooth && Math.abs(offset) < shelf.clientHeight * 2 && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant"});
+let loopPad = 0, settleTimer;
+const songIndex = i => (i % visibleSongs.length + visibleSongs.length) % visibleSongs.length;
+function pitch() {
+  return $("songs").firstElementChild.offsetHeight + 13;
 }
-new ResizeObserver(() => centerSong()).observe(shelf);
+function paintShelf(row) {
+  const cards = $("songs").children;
+  for (let i = Math.max(0, Math.floor(row)-6); i <= Math.min(cards.length-1, Math.ceil(row)+6); i++) {
+    const distance = Math.abs(i-row);
+    cards[i].style.transform = "translateX(" + Math.max(0, 15-distance*5) + "%) scale(" +
+      (1 + .15*Math.max(0,1-distance)) + ")";
+  }
+}
+function centerSong() {
+  clearTimeout(settleTimer);
+  if (!visibleSongs.length || !shelf.clientHeight) return;
+  const row = loopPad + Math.max(0,visibleSongs.indexOf(previewSong));
+  shelf.scrollTop = row*pitch();
+  paintShelf(row);
+}
+new ResizeObserver(centerSong).observe(shelf);
+shelf.addEventListener("scroll", () => {
+  if (!loopPad || !shelf.clientHeight) return;
+  const step = pitch();
+  let row = shelf.scrollTop/step;
+  if (row < 5 || row > loopPad*2 + visibleSongs.length - 6) {
+    row = loopPad + songIndex(row-loopPad);
+    shelf.scrollTop = Math.round(row*step);
+  }
+  paintShelf(row);
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => {
+    if (!shelf.clientHeight) return;
+    const item = visibleSongs[songIndex(Math.round(row)-loopPad)];
+    if (item !== previewSong) {
+      preview(item);
+      playSongPreview(item);
+    } else centerSong();
+  }, 140);
+});
 
-function preview(item, smooth = false) {
+function preview(item) {
   if (item?.id !== previewSong?.id) {
     stopSongPreview();
     scheduleWarmup(item);
@@ -443,7 +475,7 @@ function preview(item, smooth = false) {
   for (const card of $("songs").children) {
     card.setAttribute("aria-pressed", String(Number(card.dataset.song) === item.id));
   }
-  centerSong(smooth);
+  centerSong();
 }
 
 function renderSongs() {
@@ -457,11 +489,17 @@ function renderSongs() {
   songs.sort((a, b) => (titleOrder ? 0 : a.group - b.group)
     || sortTitles.compare(localTitle(a), localTitle(b)) || a.id - b.id);
   visibleSongs = songs;
-  const cards = songs.map((item) => {
+  loopPad = songs.length > 1 ? 12 : 0;
+  const cards = Array.from({length: songs.length + loopPad*2}, (_, row) => {
+    const item = songs[songIndex(row-loopPad)];
     const card = document.createElement("button");
     card.type = "button";
     card.className = "song-card";
-    card.dataset.song = item.id;
+    if (row >= loopPad && row < loopPad + songs.length) card.dataset.song = item.id;
+    else {
+      card.tabIndex = -1;
+      card.setAttribute("aria-hidden", "true");
+    }
     card.dataset.group = item.group;
     const cover = document.createElement("span");
     cover.className = "cover";
@@ -480,7 +518,7 @@ function renderSongs() {
     meta.append(title, artist);
     card.append(cover, meta);
     card.addEventListener("click", () => {
-      preview(item, true);
+      preview(item);
       playSongPreview(item);
     });
     return card;
@@ -488,7 +526,7 @@ function renderSongs() {
   $("songs").replaceChildren(...cards);
   const focused = songs.find((item) => item.id === previewSong?.id);
   preview(focused || songs[0]);
-  $("library-status").textContent = cards.length ? tr("{n}곡", {n: cards.length}) : tr("조건에 맞는 곡이 없어요.");
+  $("library-status").textContent = songs.length ? tr("{n}곡", {n: songs.length}) : tr("조건에 맞는 곡이 없어요.");
 }
 
 function showStep(step) {
