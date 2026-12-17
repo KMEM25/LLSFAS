@@ -20,7 +20,7 @@
   function joints(root, original) {
     const result = new Map();
     root.traverse((node) => {
-      if (node.isBone) result.set(original ? node.userData.originalName || node.name : node.name, node);
+      if (node.isBone || (!original && !node.isMesh)) result.set(original ? node.userData.originalName || node.name : node.name, node);
     });
     return result;
   }
@@ -236,6 +236,84 @@
     };
   }
 
+  // Work in the pelvis bind frame so turning and jumping do not pull the hem.
+  function lowerBody(T, model, pairs) {
+    const hip=pairs.get("Hips").to, V=()=>new T.Vector3();
+    const legs=["Left","Right"].map(side=>["UpperLeg","LowerLeg","Foot","Toes"].map(k=>pairs.get(side+k)));
+    if(legs.some(l=>!l[0]||!l[1]||!l[2])) return ()=>{};
+    const inverse=new T.Matrix4().copy(hip.matrixWorld).invert();
+    const point=(bone,v)=>bone.getWorldPosition(v).applyMatrix4(inverse);
+    const drivers=legs.map(([top,knee,foot])=>{
+      const pivot=point(top.to,V()), rest=point(knee.to,V()).sub(pivot);
+      return {pivot,rest,knee,foot,move:V(),shin:V(),ankle:point(foot.to,V()).sub(pivot)};
+    });
+    const center=drivers[0].pivot.clone().lerp(drivers[1].pivot,.5);
+    const down=drivers[0].rest.clone().add(drivers[1].rest).normalize();
+    const panels=[];
+    model.traverse(mesh=>{
+      if(!mesh.isSkinnedMesh)return;
+      const named=/skirt/i.test(mesh.name+" "+mesh.parent.name);
+      const mask=mesh.skeleton.bones.map(b=>/skirt/i.test(b.name));
+      if(!named&&!mask.some(Boolean))return;
+      const {position,skinIndex,skinWeight}=mesh.geometry.attributes;
+      const bind=inverse.clone().multiply(mesh.matrixWorld), back=bind.clone().invert();
+      const verts=[];
+      for(let i=0;i<position.count;i++){
+        let w=named?1:0;
+        for(let j=0;j<4&&!named;j++)if(mask[skinIndex.array[4*i+j]])w+=skinWeight.array[4*i+j];
+        if(w<.001)continue;
+        const p=V().fromBufferAttribute(position,i).applyMatrix4(bind);
+        const radial=p.clone().sub(center),depth=radial.dot(down);
+        if(depth<=0)continue;
+        radial.addScaledVector(down,-depth).normalize();
+        const ratio=depth/drivers[0].rest.length();
+        verts.push({i,p,radial,w:w*T.MathUtils.smoothstep(depth,0,.14),thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
+      }
+      if(!verts.length)return;
+      const attr=position.clone();
+      mesh.geometry.setAttribute("position",attr);
+      panels.push({attr,verts,back});
+    });
+    const v=V(),delta=V(),offset=V(),tmp=V();
+    const toes=legs.map(l=>l[3]||l[2]);
+    const lowest=key=>Math.min(...toes.map(pair=>pair[key].getWorldPosition(tmp).y));
+    return ()=>{
+      const lift=T.MathUtils.clamp(lowest("from")-lowest("to"),-.085,.085);
+      hip.getWorldPosition(v);v.y+=lift;
+      hip.position.copy(hip.parent.worldToLocal(v));
+      if(!panels.length)return;
+      hip.updateWorldMatrix(true,false);
+      inverse.copy(hip.matrixWorld).invert();
+      for(const d of drivers){
+        point(d.knee.to,d.move).sub(d.pivot).sub(d.rest);
+        point(d.foot.to,d.shin).sub(d.pivot).sub(d.ankle).sub(d.move);
+      }
+      for(const {attr,verts,back} of panels){
+        for(const {i,p,radial,w,thigh,shin} of verts){
+          let total=0, maximum=0;
+          offset.setScalar(0);
+          for(const d of drivers){
+            delta.copy(d.move).multiplyScalar(thigh).addScaledVector(d.shin,shin);
+            const outward=delta.dot(radial);
+            if(outward<=0)continue;
+            const side=tmp.copy(d.pivot).sub(center).normalize().dot(radial);
+            const blend=T.MathUtils.smoothstep(side,-.85,.1)*T.MathUtils.smoothstep(outward,0,.09);
+            const weight=outward*blend;
+            total+=weight;
+            maximum=Math.max(maximum,blend);
+            offset.addScaledVector(delta,weight);
+          }
+          // Allow the fabric to slide over a raised knee without lifting the entire hem.
+          const rise=offset.dot(down);
+          if(rise<0)offset.addScaledVector(down,-.55*rise);
+          v.copy(p).addScaledVector(offset,total>0?w*.85*maximum/total:0).applyMatrix4(back);
+          attr.setXYZ(i,v.x,v.y,v.z);
+        }
+        attr.needsUpdate=true;
+      }
+    };
+  }
+
   function create(T, sourceRoot, model, avatar, face, events, slot = 1) {
     const source = joints(sourceRoot, true), target = joints(model, false);
     const names = { ...Object.fromEntries(Object.entries(avatar.bones || {}).map(([humanoid, index]) =>
@@ -265,13 +343,14 @@
     }
     let legRatio = 1;
     for (const side of ["Left", "Right"]) {
-      for (const chain of [["Shoulder", "UpperArm", "LowerArm", "Hand"], ["UpperLeg", "LowerLeg", "Foot"]]) {
+      for (const chain of [["Shoulder", "UpperArm", "LowerArm", "Hand"], ["UpperLeg", "LowerLeg", "Foot", "Toes"]]) {
         for (let i = 1; i < chain.length; i++) {
           const start = byName.get(side + chain[i - 1]), end = byName.get(side + chain[i]);
           if (!start || !end) continue;
           const correction = new T.Quaternion().setFromUnitVectors(
             segment(start, end, "to").normalize(), segment(start, end, "from").normalize());
           start.targetRest.premultiply(correction);
+          if (chain[i] === "Toes") end.targetRest.premultiply(correction);
           // World-space rotations bypass inheritance, including at the wrist.
           if (chain[i] === "Hand") {
             for (const pair of pairs) {
@@ -296,6 +375,7 @@
     const targetRest = sourceRoot.worldToLocal(hips.to.getWorldPosition(new T.Vector3()));
     const localHip = new T.Vector3(), rotation = new T.Quaternion(), parent = new T.Quaternion();
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
+    const solveLegs=lowerBody(T,model,byName);
     const sampleFace = faceRig(model, face, events || [], slot);
 
     return { setLighting, update(time) {
@@ -313,9 +393,10 @@
         to.parent.getWorldQuaternion(parent).invert();
         to.quaternion.copy(parent.multiply(rotation)).normalize();
       }
+      solveLegs();
       sampleFace?.(time);
     } };
   }
 
-  window.HasunosoraRig = { create, load };
+  window.HasunosoraRig = { create, load, lowerBody };
 })();

@@ -67,7 +67,7 @@ export function bridge(rig,model,controls){
     for(const [key,i] of Object.entries(rig.solver.av.bones))if(rig.nodes[i])source.set(key,rig.nodes[i]);
     sourceRoot.traverse(n=>{if(n.isMesh)n.layers.disableAll()});
     model.traverse(n=>{
-      if(n.userData.originalName)target.set(n.userData.originalName,n);
+      if(!n.isMesh)target.set(n.userData.originalName || n.name.replace(/__\d+$/, ""),n);
       if(n.isMesh){
         n.frustumCulled=false;
         for(const mat of [n.material].flat())bindLight(mat);
@@ -102,13 +102,14 @@ export function bridge(rig,model,controls){
     }
     let legRatio = 1;
     for (const side of ["Left", "Right"]) {
-      for (const chain of [["Shoulder", "UpperArm", "LowerArm", "Hand"], ["UpperLeg", "LowerLeg", "Foot"]]) {
+      for (const chain of [["Shoulder", "UpperArm", "LowerArm", "Hand"], ["UpperLeg", "LowerLeg", "Foot", "Toes"]]) {
         for (let i = 1; i < chain.length; i++) {
           const start = byName.get(side + chain[i - 1]), end = byName.get(side + chain[i]);
           if (!start || !end) continue;
           const correction = new T.Quaternion().setFromUnitVectors(
             segment(start, end, "to").normalize(), segment(start, end, "from").normalize());
           start.targetRest.premultiply(correction);
+          if (chain[i] === "Toes") end.targetRest.premultiply(correction);
           // World-space rotations bypass inheritance, including at the wrist.
           if (chain[i] === "Hand") {
             for (const pair of pairs) {
@@ -135,6 +136,7 @@ export function bridge(rig,model,controls){
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     
 
+    const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName);
     const update = (time,mouth) => {
       sourceRoot.updateWorldMatrix(true, true);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
@@ -151,6 +153,7 @@ export function bridge(rig,model,controls){
         to.quaternion.copy(parent.multiply(rotation)).normalize();
       }
 
+      solveLegs();
       const blink=Math.max(0,1-Math.abs((time%3.87)-2.1)/.09);
       channels.forEach((list,i)=>{for(const [weights,j] of list)if(weights)weights[j]=i===6?blink:mouth[i]});
     };
