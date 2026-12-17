@@ -2,6 +2,49 @@ import * as T from '@reader/node_modules/three/build/three.module.js';
 import {LiveStage} from '@reader/src/live/LiveStage.ts';
 import {ChunkStore} from '@reader/src/live/motion.ts';
 import {bridge,makeDirector,prepareHands} from './fbridge';
+// Recorded joint tracks can omit the skirt chains. Swing their roots in
+// pelvis space, preserving segment lengths and the authored pleats on seek.
+function skirtPose(rig) {
+ const model=rig.model;
+ let root;
+ model.traverse(n=>{if(n.name.endsWith('_SkirtRoot'))root=n});
+ if(!root)return;
+ const prefix=root.name.slice(0,-9);
+ const legs=['L','R'].map(side=>({
+   hip:model.getObjectByName(prefix+side+'UpLeg'),
+   knee:model.getObjectByName(prefix+side+'Leg'),lift:0,spread:0
+ }));
+ if(legs.some(l=>!l.hip||!l.knee))return;
+ const panels=[];
+ for(const node of root.children){
+   const match=/_RC_([LR]?)Skirt(Front|Side)(\d+)/.exec(node.name);
+   if(!match)continue;
+   let recorded=false;
+   node.traverse(b=>{if(rig.sub.rotate.includes(b)||rig.sub.move.includes(b))recorded=true});
+   if(recorded)continue;
+   panels.push({node,rest:node.quaternion.clone(),side:match[1],outer:match[2]==='Side'?1:+match[3]>1 ? .55 : 0});
+ }
+ if(!panels.length)return;
+ const inv=new T.Matrix4(),dir=new T.Vector3(),hip=new T.Vector3(),turn=new T.Euler();
+ return ()=>{
+   root.updateWorldMatrix(true,false);
+   inv.copy(root.matrixWorld).invert();
+   for(const l of legs){
+     l.knee.updateWorldMatrix(true,false);
+     dir.setFromMatrixPosition(l.knee.matrixWorld).sub(hip.setFromMatrixPosition(l.hip.matrixWorld)).transformDirection(inv);
+     l.lift=Math.min(1.56,1.32*Math.max(0,Math.atan2(Math.hypot(Math.max(0,dir.z),Math.max(0,Math.abs(dir.x)-.35)),Math.max(.05,-dir.y))-.12));
+     l.spread=Math.max(0,Math.abs(dir.x)-.29);
+   }
+   const peak=Math.max(legs[0].lift,legs[1].lift);
+   for(const p of panels){
+     const sign=p.side==='L'?1:-1,l=legs[sign===1?0:1];
+     const lift=p.side?Math.max(l.lift,peak*.98):peak;
+     turn.set(-lift*(1-.57*p.outer),0,p.side?sign*p.outer*(l.spread*.55+.04*lift):0);
+     p.node.quaternion.setFromEuler(turn).multiply(p.rest);
+   }
+ };
+}
+
 export function create(container,root,item) {
  let stage,store,start,time=0,visible=false,playing=false,frame,observer,serial=0;
  const base=root+'/'+item.date;
@@ -77,8 +120,7 @@ export function create(container,root,item) {
        const sub=substitutes.get(cid);
        window.HasunosoraRig.shareSkins(sub?.model || rig.model);
        prepareHands(rig,sub);
-       // LiveStage already applies the performance's recorded sub-bones.
-       // Do not deform the same skirt a second time.
+       if(!sub)rig.skirtPose=skirtPose(rig);
        if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls)}catch(e){rigError=e;throw e}}
      };
      stage.setCast(cast);
