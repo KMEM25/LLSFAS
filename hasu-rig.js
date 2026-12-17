@@ -622,6 +622,17 @@
       const share=T.MathUtils.smoothstep(Math.max(-leftLift.side,rightLift.side),.03,.19);
       const bias=(1-share)*.65*(T.MathUtils.smoothstep(leftLift.bend,.48,1.15)
         -T.MathUtils.smoothstep(rightLift.bend,.48,1.15));
+      // Only check bows and bent knees. High kicks use the wrap above the knee.
+      const frontContact=followHem ? T.MathUtils.smoothstep(Math.max(drape,doubleBend),0,.22)
+        *(1-T.MathUtils.smoothstep(elevation,.91,1.28)) : 0;
+      // A backward pelvic tilt can carry the free hem above a single kick.
+      const settle=followHem ? T.MathUtils.smoothstep(-gravity.dot(front),.35,.78)
+        *T.MathUtils.smoothstep(elevation,1.05,1.4)*(1-doubleBend) : 0;
+      if(frontContact)for(const cap of capsules){
+        cap.invSpan=1/Math.max(.08,cap.dir.dot(down));
+        cap.frontRadius=cap.radius+.025+.023*T.MathUtils.smoothstep(cap.dir.dot(front),.12,.32)
+          +.042*T.MathUtils.smoothstep(elevation,.76,.95);
+      }
       const cos=Math.cos(angle),sin=Math.sin(angle);
       const nearL=T.MathUtils.smoothstep(leftLift.bend-clearance,0,.18);
       const nearR=T.MathUtils.smoothstep(rightLift.bend-clearance,0,.18);
@@ -716,6 +727,36 @@
           if(localLift<1){
             const rise=tmp.subVectors(v,p).dot(down);
             if(rise<0)v.addScaledVector(down,-rise*(1-localLift));
+          }
+          // Drape can put the front pleats back inside bent knees.
+          // Resolve the remaining contact horizontally, without lifting the hem.
+          if(frontContact>0 && verts[index].facing>0 && depth>0){
+            const taper=.022*(1-T.MathUtils.smoothstep(depth,.10,.24));
+            let push=0;
+            for(const cap of capsules){
+              tmp.subVectors(v,cap.a);
+              const f=T.MathUtils.clamp(tmp.dot(down)*cap.invSpan,0,1);
+              tmp.addScaledVector(cap.dir,-f);
+              const z=tmp.dot(front);
+              const radius=cap.frontRadius+taper;
+              const d2=tmp.lengthSq()-z*z;
+              if(d2<2*radius*radius){
+                const gap=radius-d2/(2*radius)-z;
+                push=Math.max(push,gap*(1-T.MathUtils.smoothstep(d2,radius*radius,2*radius*radius)));
+              }
+            }
+            v.addScaledVector(front,Math.min(.215,push)*T.MathUtils.smoothstep(depth,-.01,.055)*frontContact
+              *T.MathUtils.smoothstep(verts[index].facing,0,.20));
+          }
+          if(settle && depth>0 && verts[index].facing>0){
+            let fall=Math.min(.085,depth*.36)*settle*w*T.MathUtils.smoothstep(verts[index].facing,0,.52);
+            for(const cap of capsules){
+              if(!fall)break;
+              tmp.subVectors(v,cap.a);
+              tmp.addScaledVector(cap.dir,-T.MathUtils.clamp(tmp.dot(cap.dir)*cap.inv,0,1));
+              fall=Math.min(fall,Math.max(0,tmp.length()-cap.radius-.01));
+            }
+            v.addScaledVector(gravity,fall);
           }
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
