@@ -450,3 +450,26 @@ body:has(#library:not([hidden])) .studio {flex:1;min-height:0;padding-block:0}
  #song-view .song-heading h1 {max-width:calc(66vw - 100px)}
  #language {min-height:32px;font-size:12px}
 }
+
+.display-button {display:inline-grid;place-items:center;padding:6px;border:1px solid #d4cde2;background:white;color:#55446d;border-radius:8px;min-width:36px;min-height:34px}
+.display-button:hover {background:#f7eaff}
+#display-dialog {border:2px solid white;background:#f6f7ff;color:#343753;box-shadow:0 14px 52px #19214266;border-radius:16px;padding:0;width:min(390px,94vw);max-height:94dvh}
+#display-dialog::backdrop {background:#151b395c}
+#display-dialog form {display:grid;gap:10px;padding:18px}
+#display-dialog h2 {margin:0;font-size:19px}
+#display-dialog label {display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;font-weight:600}
+#display-dialog select {min-width:112px;padding:7px;border:1px solid #b4bbd4;border-radius:6px;background:white;color:#343753;font:inherit}
+#display-dialog input {width:21px;height:21px;accent-color:#c23478}
+#display-dialog output {color:#70308e;font-weight:bold}
+#display-dialog button {background:#834898;color:white;border-radius:8px}
+.player {position:relative}
+#fps-meter {position:absolute;top:max(9px,env(safe-area-inset-top));left:max(9px,env(safe-area-inset-left));z-index:4;color:#e8fffa;background:#100f21c9;pointer-events:none;border-radius:6px;font:600 13px/1.4 monospace;padding:4px 8px}
+#slots .drag-copy {position:fixed;left:0;top:0;pointer-events:none;z-index:999;opacity:.74;box-shadow:0 8px 25px #22284b55;transition:none}
+#slots .picked {opacity:.55}
+#team-dialog .member-actions button:last-child {margin-left:auto;background:#e64a80;color:white}
+@media(max-height:600px) and (orientation:landscape){
+ #song-view .song-heading h1 {max-width:calc(65vw - 152px)}
+ #display-dialog form {padding:10px 16px;gap:5px}
+ #display-dialog select {padding:4px}
+}
+@media(max-width:540px){#preview-volume{max-width:17vw}.header-options{gap:4px}#language{min-width:70px}}

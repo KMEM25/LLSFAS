@@ -188,7 +188,7 @@
     function configure(quality) {
       // LiveCoreMemberManager receives MemberSwingBone as enableSwingBoneLod.
       // The original base bones and colliders still run at lower qualities.
-      const enableLod = quality.member_swing_bone_mv !== false;
+      const enableLod = global.mvDisplay ? !global.mvDisplay.light() : quality.member_swing_bone_mv !== false;
       if (settings.enableLod !== enableLod) {
         settings.enableLod = enableLod;
         if (active) reset("quality-lod");

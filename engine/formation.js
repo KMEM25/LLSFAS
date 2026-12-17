@@ -38,30 +38,43 @@
     return h;
   };
   function dragFrom(h,index) {
-    let start, target, dragged;
+    let start, target, dragged, ghost, origin;
+    function dropGhost(){ghost?.remove();ghost=null;}
     h.ondragstart = () => false;
     h.onpointerdown = e => {
       if (!e.isPrimary || e.button !== 0) return;
       start = [e.clientX,e.clientY];
+      dropGhost();
+      target=null;
+      origin=h.parentElement.getBoundingClientRect();
       dragged = false;
       h.setPointerCapture(e.pointerId);
     };
     h.onpointermove = e => {
       if (!start || !h.hasPointerCapture(e.pointerId)) return;
       if (Math.hypot(e.clientX-start[0],e.clientY-start[1]) < 6 && !dragged) return;
-      if (!dragged) {clearSwap(); dragged = true; h.parentElement.classList.add("picked");}
+      if (!dragged) {clearSwap(); dragged = true; ghost=h.parentElement.cloneNode(true);
+        ghost.querySelectorAll("[id]").forEach(n=>n.removeAttribute("id"));
+        ghost.classList.add("drag-copy");
+        ghost.inert=true;
+        ghost.style.width=origin.width+"px";
+        ghost.style.height=origin.height+"px";
+        slots.append(ghost);
+        h.parentElement.classList.add("picked");
+      }
+      ghost.style.transform="translate3d("+(origin.left+e.clientX-start[0])+"px,"+(origin.top+e.clientY-start[1])+"px,0)";
       target?.classList.remove("target");
       target = document.elementFromPoint(e.clientX,e.clientY)?.closest("#slots .slot");
       target?.classList.add("target");
     };
     h.onpointerup = () => {
-      start = null;
+      start = null;dropGhost();
       if (!dragged) return;
       const dest = Array.from(slots.children).indexOf(target);
       if (dest >= 0 && dest !== index) swap(index,dest);
       else renderLineup(draft);
     };
-    h.onpointercancel = () => {start = null;clearSwap();};
+    h.onlostpointercapture=h.onpointercancel=()=>{if(start){start=null;dropGhost();clearSwap();}};
   }
   window.dragMember = dragFrom;
   slots.addEventListener("click",e=>{if (!e.target.closest(".handle")) clearSwap();},true);
@@ -93,7 +106,7 @@
         tile.lastChild.textContent=(index<0?"":(index+1)+". ")+localName(members.get(id));
       }
     }
-    bar.append(button(t("초기화","クリア","Clear"),()=>{chosen.length=0;update();}),apply,order);
+    bar.append(button(t("초기화","クリア","Clear"),()=>{chosen.length=0;update();}),order,apply);
     content.append(bar,make("p",t("선택 순서대로 배치합니다. 다시 누르면 선택이 취소됩니다.","選択順に配置します。再タップで解除します。","Pick in slot order. Tap again to remove.")));
     for(const [key,label] of Object.entries(groupLabels)){
       const group=[...members.values()].filter(m=>m.group===Number(key));

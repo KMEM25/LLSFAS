@@ -180,8 +180,23 @@
       }
       uniform.value.fromArray(value);
     }
-    function useStageLighting(material) {
+    function useStageLighting(material,face) {
       material.onBeforeCompile = (shader) => {
+        shader.uniforms.lightSoftness={value:face?.48:1};
+        shader.uniforms.edgeDir=native?.uRimlightDirection||{value:new T.Vector4()};
+        shader.uniforms.edgeColor=native?.uRimlightColor||{value:new T.Vector4(1,1,1,0)};
+        shader.uniforms.edgePower=native?.uRimglightPower||{value:3};
+        shader.uniforms.edgeGain=native?.uRimglightIntensity||{value:0};
+        shader.vertexShader="varying vec3 mvNormal,mvEye;\n"+shader.vertexShader.replace("#include <project_vertex>",`
+          #include <project_vertex>
+          #ifdef USE_SKINNING
+            mat4 mvBones=skinWeight.x*boneMatX+skinWeight.y*boneMatY+skinWeight.z*boneMatZ+skinWeight.w*boneMatW;
+            mvNormal=normalMatrix*mat3(bindMatrixInverse*mvBones*bindMatrix)*normal;
+          #else
+            mvNormal=normalMatrix*normal;
+          #endif
+          mvEye=-mvPosition.xyz;`);
+        shader.fragmentShader="varying vec3 mvNormal,mvEye;uniform vec4 edgeDir,edgeColor;uniform float edgePower,edgeGain,lightSoftness;\n"+shader.fragmentShader;
         shader.uniforms.hasuAmbient = native?.uAmbientColor || ambient;
         shader.uniforms.hasuTint = native?.uTintColor || tint;
         shader.fragmentShader = "uniform vec4 hasuAmbient;\nuniform vec4 hasuTint;\n" + shader.fragmentShader;
@@ -189,6 +204,12 @@
           "gl_FragColor.rgb = LinearTosRGB(gl_FragColor).rgb;",
           "gl_FragColor.rgb = mix(gl_FragColor.rgb, hasuAmbient.rgb, hasuAmbient.a);",
           "gl_FragColor.rgb *= mix(vec3(1.0), hasuTint.rgb, hasuTint.a);",
+          "vec3 n=normalize(mvNormal);",
+          "vec3 sun=normalize(mat3(viewMatrix)*vec3(-3.,7.,4.)-edgeDir.xyz*.32);",
+          "float lit=smoothstep(-.16,.14,dot(n,sun));",
+          "float border=pow(1.-clamp(dot(n,normalize(mvEye-edgeDir.xyz)),0.,1.),max(.8,edgePower));",
+          "gl_FragColor.rgb*=mix(1.-.18*lightSoftness,1.015,lit);",
+          "gl_FragColor.rgb+=edgeColor.rgb*min(.23,edgeColor.a*edgeGain*.42)*border;",
           "gl_FragColor.rgb = max(gl_FragColor.rgb, vec3(0.0));",
         ].join("\n"));
       };
@@ -205,10 +226,17 @@
         if (!node.visible) return source;
         if (!cache.has(source)) {
           const config = {name: source.name, map: source.map, color: source.color, side: source.side,
-            skinning: !!node.isSkinnedMesh, morphTargets: !!source.morphTargets,
-            morphNormals: !!source.morphNormals,
+            skinning: !!node.isSkinnedMesh, morphTargets: !!node.morphTargetInfluences,
+
             alphaTest: source.alphaTest, transparent: source.transparent, opacity: source.opacity,
             depthWrite: source.depthWrite, vertexColors: source.vertexColors};
+          if(source.map && T.MathUtils.isPowerOfTwo(source.map.image?.width) && T.MathUtils.isPowerOfTwo(source.map.image?.height)){
+            source.map.generateMipmaps=true;
+            source.map.minFilter=T.LinearMipmapLinearFilter;
+            source.map.magFilter=T.LinearFilter;
+            source.map.anisotropy=4;
+            source.map.needsUpdate=true;
+          }
           const material = new T.MeshBasicMaterial(config);
           if (/EyeHi|Highlight/i.test(source.name)) {
             material.transparent = true;
@@ -216,7 +244,7 @@
             material.opacity *= .75;
             material.depthWrite = false;
           }
-          useStageLighting(material);
+          useStageLighting(material,/face|eye|mouth|brow/i.test(node.name+" "+source.name));
           oldMaterials.add(source);
           cache.set(source, material);
         }
@@ -283,7 +311,7 @@
     const head=pairs.get("Head")?.to;
     const lastQ=new T.Quaternion(),relative=new T.Quaternion(),worldQ=new T.Quaternion();
     const swing=V(),axis=V(),turn=new T.Quaternion();
-    let lastTime;
+    let lastTime,lastCloth=-Infinity;
     model.traverse(n=>{
       const name=n.userData.originalName||n.name.replace(/__\d+$/,"");
       const root=/_SP_.*Hair.*_01$/i.test(name)||/Hair[A-Z]1_Dyna$/.test(name);
@@ -369,6 +397,8 @@
       hip.position.copy(hip.parent.worldToLocal(v));
       }
       if(!panels.length)return;
+      if(window.mvDisplay?.light() && time>=lastCloth && time-lastCloth<.032 && time!==lastCloth)return;
+      lastCloth=time;
       hip.updateWorldMatrix(true,false);
       inverse.copy(hip.matrixWorld).invert();
       for(const d of drivers){

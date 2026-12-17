@@ -6,7 +6,7 @@ export function create(container,root,item) {
  let stage,store,start,time=0,visible=false,playing=false,frame,observer,serial=0;
  const base=root+'/'+item.date;
  function draw(){
-   if(stage && stage.needsUpdate(start+time))stage.update(start+time);
+   if(stage && stage.needsUpdate(start+time)){stage.update(start+time);if(playing&&visible)window.mvDisplay.drawn();}
  }
  function idle(){
    cancelAnimationFrame(frame);
@@ -15,8 +15,13 @@ export function create(container,root,item) {
  function dispose(){
    serial++;cancelAnimationFrame(frame);observer?.disconnect();stage?.dispose();stage=null;
  }
+ function resize(){
+   if(!stage)return;
+   const scale=window.mvDisplay.ratio(container.clientHeight)/Math.min(window.devicePixelRatio,2);
+   stage.setResolution(scale);stage.resize();
+ }
  return {
-   dispose,resize(){stage?.resize()},setVisible(v){visible=v;if(v)stage?.resize();idle()},
+   dispose,resize,setVisible(v){visible=v;if(v)resize();idle()},
    setPlaying(v){playing=v;idle()},seek(t){time=t;draw()},playbackFrame(t){time=t;draw()},
    setCamera(mode){stage?.setOnAir(mode!=='orbit');idle()},resetOrbit(){stage?.setCamera('front');idle()},
    freeView:{state:()=>({distance:stage.controls.getDistance()}),setDistance(d){
@@ -44,7 +49,7 @@ export function create(container,root,item) {
      stage=new LiveStage(container,store,index,root,base);stage.useAstc=false;
      if(!stage.textureCap && index.members.length>=5)stage.textureCap=1024;
      if(item.changes || (index.members.length>=9 && (stage.lowMemory || matchMedia("(pointer: coarse)").matches)))stage.textureCap=512;
-     observer=new ResizeObserver(()=>stage?.resize());observer.observe(container);
+     observer=new ResizeObserver(resize);observer.observe(container);
      const substitutes=new Map(),cast=new Map();
      stage.autoCamera=t=>autoCamera(stage,t-start);
      for(const source of [stage.lips,stage.subs]){

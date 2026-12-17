@@ -1,0 +1,94 @@
+// Count completed scene draws, not animation callbacks or audio ticks.
+window.mvDisplay=(()=>{
+  const el=id=>document.getElementById(id), dialog=el("display-dialog"), badge=el("fps-meter");
+  const mobile=matchMedia("(pointer: coarse)").matches;
+  const small=mobile && (navigator.deviceMemory<=4 || navigator.hardwareConcurrency<=4);
+  const settings={quality:"auto",physics:"auto",rate:"auto",meter:false};
+  const choices={quality:["auto","low","medium","high"],physics:["auto","light","full"],rate:["auto","30","60","120"]};
+  try{
+    const saved=JSON.parse(localStorage.getItem("mv-display-v1"));
+    for(const [k,list] of Object.entries(choices))if(list.includes(saved?.[k]))settings[k]=saved[k];
+    settings.meter=saved?.meter===true;
+  }catch{}
+  const names={
+    ko:["재생 설정","그래픽 품질","물리 효과","목표 프레임","실시간 FPS 표시","자동","낮음","보통","높음","가볍게","전체","닫기","실제 FPS는 화면 주사율과 기기 성능에 따라 달라집니다."],
+    ja:["再生設定","画質","物理演算","目標フレームレート","FPSを表示","自動","低","標準","高","軽量","フル","閉じる","実際のFPSは画面のリフレッシュレートと端末性能によって変わります。"],
+    en:["Playback settings","Graphics","Physics","Frame limit","Show live FPS","Auto","Low","Medium","High","Light","Full","Close","Actual FPS depends on the display refresh rate and device performance."]
+  };
+  let tier=small?1:2,slow=0,fast=0,last=0,count=0,due=0,seen=-1,active=false;
+  const level=()=>settings.quality==="auto"?tier:choices.quality.indexOf(settings.quality)-1;
+  const rate=()=>settings.rate==="auto"?(tier===0?30:60):Number(settings.rate);
+  const light=()=>settings.physics==="light" || (settings.physics==="auto" && (tier===0 || small));
+  function labels(){
+    const n=names[language];
+    for(const b of document.querySelectorAll(".display-button"))b.title=b.ariaLabel=n[0];
+    dialog.querySelectorAll("[data-text]").forEach(x=>x.textContent=n[x.dataset.text]);
+    for(const [k,list] of Object.entries(choices)){
+      const field=el("mv-"+k);
+      field.replaceChildren(...list.map(v=>new Option(isNaN(+v)?n[["auto","low","medium","high","light","full"].indexOf(v)+5]:v+" FPS",v)));
+      field.value=settings[k];
+    }
+    el("mv-meter").checked=settings.meter;
+    el("mv-state").textContent=n[level()+6]+" · "+n[light()?9:10]+" · "+rate()+" FPS";
+  }
+  function resize(){
+    if(typeof scene!=="undefined" && scene){
+      scene.setAdaptivePreview?.(false);
+      scene.setAntiAliasing?.(true);
+      scene.resize();
+    }
+  }
+  function apply(){
+    labels();badge.hidden=!settings.meter;due=0;slow=fast=0;
+    resize();
+  }
+  for(const b of document.querySelectorAll(".display-button"))b.onclick=()=>{
+    labels();
+    (document.fullscreenElement===el("stage").parentElement?document.fullscreenElement:document.body).append(dialog);
+    dialog.showModal();
+  };
+  dialog.onchange=()=>{
+    for(const k in choices)settings[k]=el("mv-"+k).value;
+    settings.meter=el("mv-meter").checked;
+    try{localStorage.setItem("mv-display-v1",JSON.stringify(settings))}catch{}
+    apply();
+  };
+  el("language").addEventListener("change",()=>queueMicrotask(labels));
+  labels();badge.hidden=!settings.meter;
+  return {
+    light,rate,
+    ratio(height){
+      const dpr=Math.min(2,devicePixelRatio||1);
+      const i=level();
+      return Math.min([.78*dpr,dpr,Math.max(dpr,mobile?1.5:1.35)][i], [540,900,1440][i]/Math.max(1,height));
+    },
+    start(value){
+      active=value;last=performance.now();count=due=slow=fast=0;if(value)badge.textContent="– FPS";
+    },
+    accept(now){
+      if(now<due-1)return false;
+      const step=1000/rate();
+      due=due && now-due<step?due+step:now+step;
+      return true;
+    },
+    drawn(){
+      if(!active||document.hidden)return;
+      const now=performance.now(),stamp=Math.floor(now);
+      if(seen===stamp)return;
+      seen=stamp;count++;
+      const elapsed=now-last;
+      if(elapsed<1000)return;
+      const fps=count*1000/elapsed;
+      badge.textContent=Math.round(fps)+" FPS";
+      count=0;last=now;
+      if(elapsed>2300 || ![settings.quality,settings.physics,settings.rate].includes("auto"))return;
+      const target=Math.min(rate(),60);
+      slow=fps<target*.78?slow+1:0;
+      fast=fps>target*.95?fast+1:0;
+      if((slow>=2 && tier>0)||(fast>=12 && tier<2)){
+        tier+=slow>=2?-1:1;
+        queueMicrotask(apply);
+      }
+    }
+  };
+})();

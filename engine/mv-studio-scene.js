@@ -505,6 +505,7 @@
           // FinishLiveMv runs on LiveMusicMachine.OnFinishMusic, at the music end.
           screenFade?.draw(global.MVStudioScreenFade.state(currentTime, musicEnd(project)));
         }
+        if(playing)global.mvDisplay?.drawn();
       }
     }
 
@@ -878,7 +879,7 @@
       let resolution = target === null ? Math.min(global.devicePixelRatio || 1, 2) : Math.min(target / height, 2);
       // three.js floors height * ratio: keep the exact integer height.
       if (target !== null && resolution < 2 && Math.floor(height * resolution) < target) resolution = Math.min((target + 1e-6) / height, 2);
-      const previewResolution = resolution * (preparation?.shown ? 1 : previewScale);
+      const previewResolution = (global.mvDisplay?.ratio(height) ?? resolution) * (preparation?.shown ? 1 : previewScale);
       const changedRatio = renderer.getPixelRatio() !== previewResolution;
       renderer.getSize(size);
       const changedSize = size.x !== width || size.y !== height;
@@ -2277,6 +2278,7 @@
 
     // The spring rate the original frame-rate rule gives (MVStudioPhysics.frameRate).
     function physicsRate() {
+      if(global.mvDisplay)return global.mvDisplay.light()?30:Math.min(60,global.mvDisplay.rate());
       return global.MVStudioPhysics?.frameRate?.(settings, physicsTiming) ?? (settings.frame_rate_60fps === true ? 60 : 30);
     }
 

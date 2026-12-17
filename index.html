@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>스쿠스타 MV 뷰어</title>
-<link rel="stylesheet" href="./style.css?v=23">
+<link rel="stylesheet" href="./style.css?v=24">
 <script defer src="./engine/vendor/three-r128/three.min.js"></script>
 <script defer src="./engine/vendor/three-r128/OrbitControls.js"></script>
 <script defer src="./engine/vendor/three-r128/GLTFLoader.js"></script>
@@ -114,7 +114,7 @@
 <script defer src="./engine/mv-studio-spotlight-area.js"></script>
 <script defer src="./engine/mv-studio-stage-display.js"></script>
 <script defer src="./engine/mv-studio-split.js"></script>
-<script defer src="./engine/mv-studio-physics.js"></script>
+<script defer src="./engine/mv-studio-physics.js?v=2"></script>
 <script defer src="./engine/viewer-constraints.js"></script>
 <script defer src="./engine/mv-studio-member-shadow.js"></script>
 <script defer src="./engine/mv-studio-screen-fade.js"></script>
@@ -126,15 +126,16 @@
 <script defer src="./engine/mv-studio-transparent-sort.js"></script>
 <script defer src="./engine/mv-studio-opaque-sort.js"></script>
 <script defer src="./engine/mv-studio-asset-dump.js"></script>
-<script defer src="./engine/mv-studio-scene.js?v=10"></script>
+<script defer src="./engine/mv-studio-scene.js?v=11"></script>
 <script defer src="./engine/mv-studio-playback-clock.js"></script>
 <script defer src="./config.js?v=4"></script>
-<script defer src="./hasu-rig.js?v=14"></script>
+<script defer src="./hasu-rig.js?v=15"></script>
 <script defer src="./ui-language.js?v=6"></script>
 <script defer src="./engine/stages.js"></script>
 <script defer src="./engine/fes-catalog.js?v=4"></script>
-<script defer src="./app.js?v=33"></script>
-<script defer src="./engine/formation.js?v=5"></script>
+<script defer src="./engine/display.js?v=1"></script>
+<script defer src="./app.js?v=34"></script>
+<script defer src="./engine/formation.js?v=6"></script>
 </head>
 <body>
 <header><div class="shell top">
@@ -148,6 +149,7 @@
   <label class="language-choice"><span id="language-label" class="sr-only">언어</span><select id="language">
     <option value="ko">한국어</option><option value="ja">日本語</option><option value="en">English</option>
   </select></label>
+  <button class="display-button" type="button"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 2h4l.7 2.7 2 .9 2.5-1.1 2 3.5-2 2v4l2 2-2 3.5-2.5-1.1-2 .9L14 22h-4l-.7-2.7-2-.9-2.5 1.1-2-3.5 2-2v-4l-2-2 2-3.5 2.5 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.5"/></svg></button>
 </div>
 </div></header>
 <main class="shell studio">
@@ -190,6 +192,7 @@
 </div>
 <section id="watch" aria-label="3D 뮤직비디오" hidden>
 <section class="player" aria-label="3D 뮤직비디오">
+<span id="fps-meter" hidden>– FPS</span>
 <div id="stage" tabindex="-1">
   <div id="camera-help" hidden>
     <section class="camera-help-panel" aria-labelledby="camera-help-title">
@@ -221,6 +224,7 @@
   </div>
   <div class="options">
     <label><span id="volume-label">음량</span> <input id="volume" type="range" min="0" max="1" step="0.01" value="0.75"></label>
+    <button class="display-button" type="button"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 2h4l.7 2.7 2 .9 2.5-1.1 2 3.5-2 2v4l2 2-2 3.5-2.5-1.1-2 .9L14 22h-4l-.7-2.7-2-.9-2.5 1.1-2-3.5 2-2v-4l-2-2 2-3.5 2.5 1.1 2-.9Z"/><circle cx="12" cy="12" r="3.5"/></svg></button>
     <button id="camera-reset" type="button" hidden disabled>시점 초기화</button>
     <button id="camera" type="button" aria-pressed="false" disabled>자유 시점</button>
     <button id="fullscreen" type="button" disabled>전체 화면</button>
@@ -291,6 +295,18 @@
 </dialog>
 <audio id="soundtrack" preload="auto"></audio>
 <audio id="preview-audio" preload="none" loop></audio>
+<dialog id="display-dialog" aria-labelledby="display-title">
+  <form method="dialog">
+    <h2 id="display-title" data-text="0"></h2>
+    <label><span data-text="1"></span><select id="mv-quality"></select></label>
+    <label><span data-text="2"></span><select id="mv-physics"></select></label>
+    <label><span data-text="3"></span><select id="mv-rate"></select></label>
+    <label><span data-text="4"></span><input id="mv-meter" type="checkbox"></label>
+    <output id="mv-state"></output>
+    <small data-text="12"></small>
+    <button data-text="11"></button>
+  </form>
+</dialog>
 </body>
 </html>
 

@@ -56,8 +56,38 @@ export function bridge(rig,model,controls){
       const part=/hair/i.test(mat.name)?1:/face|eye|mouth/i.test(mat.name)?0:/skin/i.test(mat.name)?3:2;
       const u=lights.get(part) || lights.get(2) || lights.values().next().value;
       const base=mat.color.clone();
+      const direction={value:new T.Vector3()},edge={value:new T.Vector3()},shade={value:new T.Vector3()};
+      mat.customProgramCacheKey=()=>"cross-cast-light-v1";
+      mat.onBeforeCompile=shader=>{
+        Object.assign(shader.uniforms,{castDirection:direction,castEdge:edge,castShade:shade});
+        shader.vertexShader="varying vec3 castNormal,castEye;\n"+shader.vertexShader.replace("#include <project_vertex>",`
+          #include <project_vertex>
+          #ifdef USE_SKINNING
+            castNormal=normalMatrix*objectNormal;
+          #else
+            castNormal=normalMatrix*normal;
+          #endif
+          castEye=-mvPosition.xyz;`);
+        shader.fragmentShader="varying vec3 castNormal,castEye;uniform vec3 castDirection,castEdge,castShade;\n"+shader.fragmentShader.replace("#include <opaque_fragment>",`
+          vec3 cn=normalize(castNormal);
+          vec3 cl=normalize(mat3(viewMatrix)*castDirection);
+          float lightBand=smoothstep(-.15,.12,dot(cn,cl));
+          float rimBand=pow(1.-clamp(dot(cn,normalize(castEye)),0.,1.),3.);
+          outgoingLight*=mix(castShade,vec3(1.02),lightBand);
+          outgoingLight+=castEdge*rimBand*(.4+.6*lightBand);
+          #include <opaque_fragment>`);
+      };
       mat.onBeforeRender=()=>{
         const key=u._OverrideMainLightColor?.value ? u._KeyLightColor.value : u._MainLightColor?.value || neutral;
+        const main=u._MainLightPosition?.value,offset=u._MainLightOffset?.value;
+        direction.value.set(main?.x??-.35,main?.y??.8,main?.z??.5);
+        if(offset)direction.value.add(offset);
+        if(direction.value.lengthSq()<.0001)direction.value.set(-.35,.8,.5);
+        const rim=u._RimColor?.value,shadow=u._1stShadowColor?.value;
+        // UberToon uses RGB radiance directly. Its fourth channel is often zero.
+        const gainEdge=part===0?.14:.32;
+        edge.value.set(rim?.x||0,rim?.y||0,rim?.z||0).clampScalar(0,1.35).multiplyScalar(gainEdge);
+        shade.value.set(shadow?.x??.8,shadow?.y??.8,shadow?.z??.8).clampScalar(.42,1).multiplyScalar(.32).addScalar(part===0?.55:.42);
         const ambient=u._AmbientColor?.value || key;
         const power=u._MainLightIntensity?.value ?? 1;
         const gain=(direct,fill)=>Math.min(1.18,Math.max(0,direct*power*.81+fill*.19));

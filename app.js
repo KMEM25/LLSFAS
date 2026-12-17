@@ -746,7 +746,11 @@ function renderSongs() {
   $("library-status").textContent = songs.length ? tr("{n}곡", {n: songs.length}) : tr("조건에 맞는 곡이 없어요.");
 }
 
+let currentStep="library";
+history.replaceState({mvStep:"library"},"");
 function showStep(step) {
+  if(step!==currentStep && history.state?.mvStep!==step)history.pushState({mvStep:step},"");
+  currentStep=step;
   if (step !== "library") stopSongPreview();
   if (step !== "watch") hideCameraHelp();
   $("preview-controls").hidden = step !== "library";
@@ -1175,6 +1179,7 @@ function seek(value) {
 
 function stop() {
   playing = false;
+  mvDisplay.start(false);
   audio.pause();
   cancelAnimationFrame(animation);
   scene?.setPlaying(false);
@@ -1183,6 +1188,7 @@ function stop() {
 
 function tick(now) {
   if (!playing) return;
+  if(!mvDisplay.accept(now)){animation=requestAnimationFrame(tick);return;}
   const timing = clock.next(now, audio.currentTime - offset(), !audio.seeking,
                            audio.readyState < audio.HAVE_FUTURE_DATA);
   if (timing.realign) audio.currentTime = Math.max(0, timing.time + offset());
@@ -1205,6 +1211,7 @@ async function togglePlayback() {
     await audio.play();
     if (busy || selectedProject !== project) return;
     playing = true;
+    mvDisplay.start(true);
     clock.start(playhead, performance.now());
     scene.setPlaying(true);
     syncControls();
@@ -1285,7 +1292,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=8");
+      const fes = await import("./engine/fes.js?v=9");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {
@@ -1294,6 +1301,8 @@ async function prepare(lineup, background = false) {
         onWarning: (message) => console.warn(message),
       });
     }
+    scene.setAdaptivePreview?.(false);
+    scene.setAntiAliasing?.(true);
     scene.setVisible(request.playNow && !document.hidden);
     const soundtrack = loadAudio(next.soundtrack.url, request.signal);
     const rendering = scene.load(next, { onProgress({ done, total, phase }) {
@@ -1393,19 +1402,30 @@ $("picker").addEventListener("close", () => {
   $(`${picker.kind}-${picker.index + 1}`)?.focus();
   picker = null;
 });
-$("back-library").addEventListener("click", () => {
+$("back-library").addEventListener("click",()=>history.go(currentStep==="watch"?-2:-1));
+$("back-lineup").addEventListener("click",()=>history.back());
+window.addEventListener("popstate",event=>{
+  const step=event.state?.mvStep||"library";
+  document.querySelectorAll("dialog[open]").forEach(d=>d.close());
+  if(document.fullscreenElement===player)document.exitFullscreen().catch(()=>{});
+  if(step==="watch" && song && draft.length){
+    prepare(selectedLineup());
+    return;
+  }
+  if(step==="lineup" && song){
+    clearPlayback(true);
+    showStep("lineup");
+    queueLineup();
+    $("apply").focus();
+    return;
+  }
   songRequest?.abort();
   clearPlayback();
   showStep("library");
   if (previewSong) playSongPreview(previewSong);
   ($("songs").querySelector(`[data-song="${previewSong?.id ?? song.id}"]`) || $("library-title")).focus();
 });
-$("back-lineup").addEventListener("click", () => {
-  clearPlayback(true);
-  showStep("lineup");
-  queueLineup();
-  $("apply").focus();
-});
+
 $("unit").addEventListener("submit", (event) => {
   event.preventDefault();
   prepare(selectedLineup());
