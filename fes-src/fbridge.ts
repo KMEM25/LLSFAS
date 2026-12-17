@@ -44,12 +44,33 @@ import * as T from '@reader/node_modules/three/build/three.module.js';
 export function bridge(rig,model,controls){
     const sourceRoot=rig.model,source=new Map(),target=new Map(),morphs=new Map();
     attachDetachedFace(model);
+    // Read the animated forward-pass uniforms of the original performer at draw time.
+    const lights = new Map();
+    for(const slot of rig.slots){
+      const u=slot.materials[0]?.uniforms;
+      if(u?._KeyLightColor && !lights.has(slot.category)) lights.set(slot.category,u);
+    }
+    const neutral=new T.Vector4(1,1,1,1);
+    function bindLight(mat){
+      if(!mat.color || !lights.size)return;
+      const part=/hair/i.test(mat.name)?1:/face|eye|mouth/i.test(mat.name)?0:/skin/i.test(mat.name)?3:2;
+      const u=lights.get(part) || lights.get(2) || lights.values().next().value;
+      const base=mat.color.clone();
+      mat.onBeforeRender=()=>{
+        const key=u._OverrideMainLightColor?.value ? u._KeyLightColor.value : u._MainLightColor?.value || neutral;
+        const ambient=u._AmbientColor?.value || key;
+        const power=u._MainLightIntensity?.value ?? 1;
+        const gain=(direct,fill)=>Math.min(1.18,Math.max(0,direct*power*.81+fill*.19));
+        mat.color.setRGB(gain(key.x,ambient.x),gain(key.y,ambient.y),gain(key.z,ambient.z)).multiply(base);
+      };
+    }
     for(const [key,i] of Object.entries(rig.solver.av.bones))if(rig.nodes[i])source.set(key,rig.nodes[i]);
     sourceRoot.traverse(n=>{if(n.isMesh)n.layers.disableAll()});
     model.traverse(n=>{
       if(n.userData.originalName)target.set(n.userData.originalName,n);
       if(n.isMesh){
         n.frustumCulled=false;
+        for(const mat of [n.material].flat())bindLight(mat);
         if(n.morphTargetInfluences){
           let a=n;while(a&&a.userData.elichika_node==null)a=a.parent;
           if(a)morphs.set(a.userData.elichika_node,n.morphTargetInfluences);
@@ -114,7 +135,7 @@ export function bridge(rig,model,controls){
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     
 
-    return (time,mouth) => {
+    const update = (time,mouth) => {
       sourceRoot.updateWorldMatrix(true, true);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
       hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
@@ -133,6 +154,21 @@ export function bridge(rig,model,controls){
       const blink=Math.max(0,1-Math.abs((time%3.87)-2.1)/.09);
       channels.forEach((list,i)=>{for(const [weights,j] of list)if(weights)weights[j]=i===6?blink:mouth[i]});
     };
+    // Retain the prop's authored axes. Translate its grip with the new palm.
+    const a=new T.Vector3(), b=new T.Vector3();
+    update.place=(name,pos)=>{
+      const pair=byName.get(name);
+      if(!pair)return;
+      const finger=byName.get(name.replace(/Hand$/, "MiddleProximal"));
+      pair.to.getWorldPosition(a);
+      if(finger && finger!==pair){
+        a.lerp(finger.to.getWorldPosition(b),.65);
+        pos.lerp(finger.from.getWorldPosition(b),.65);
+        a.sub(pos);
+        pair.from.getWorldPosition(pos).add(a);
+      }else pos.copy(a);
+    };
+    return update;
 }
 export function autoCamera(stage,t){
  const pts=[...stage.members.values()].filter(m=>m.present&&m.drawn).map(m=>m.hips);

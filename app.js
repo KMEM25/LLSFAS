@@ -1139,7 +1139,7 @@ function storedLineup(info = song) {
 
 function syncControls() {
   $("apply").disabled = busy || !song;
-  $("sets").disabled = $("teams").disabled = $("reset").disabled = busy || !song;
+  $("batch-members").disabled = $("sets").disabled = $("teams").disabled = $("reset").disabled = busy || !song;
   for (const button of $("slots").querySelectorAll("button")) {
     const index = Number(button.id.split("-").at(-1)) - 1;
     button.disabled = busy || button.classList.contains("board-toggle") && !canRemoveRinaBoard(costumes.get(draft[index]?.costume));
@@ -1285,7 +1285,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=4");
+      const fes = await import("./engine/fes.js?v=5");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {
@@ -1536,7 +1536,7 @@ async function start() {
     for (const member of members.values()) {
       for (const costume of member.costumes) {
         costume.member = member.id;
-        const key = costume.source==="hasu" && costume.name==="ライブ衣装01" ? "502" : fesCatalog.names[costume.id];
+        const key = costume.source==="hasu" && fesCatalog.sets[costume.name];
         if(key) costume.fesTitle=fesSongs.get(3030000+Number(key));
         costumes.set(costume.id, costume);
       }

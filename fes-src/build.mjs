@@ -11,6 +11,7 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  .replace("${this.assetBase}/face/${costume}_face.json","${new URL('/api/hasu/face/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")
  .replace("${dir}/${costume}.glb","${new URL('/api/hasu/model/',this.assetBase)}${Number(costume.slice(11))+3000000000}.glb")
  .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig);')
+ .replace('bone.matrixWorld.decompose(_pos, _quat, _scale);','$&rig.sifas?.place(boneName,_pos);')
  .replace('this.applyPose(rig, pose);','this.applyPose(rig, pose);rig.sifas?.(t,this.lips.sample(src.cid,t));')
  .replace('else this.controls.update();\n    this.render();','else if(this.onAir && this.autoCamera)this.autoCamera(t);else this.controls.update();\n    this.render();')
  .replace('await fetch(`${this.assetBase}/stage/${stage}_timed.json`)','await (stage==="3d_stage_02"?fetch(`${this.assetBase}/stage/${stage}_timed.json`):Promise.resolve(new Response(null,{status:404})))')

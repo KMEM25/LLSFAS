@@ -434,3 +434,10 @@ body:has(#library:not([hidden])) .studio {flex:1;min-height:0;padding-block:0}
  #filter-overview fieldset label {padding-inline:9px}
  #song-filter-members .filter-checks {grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+
+.member-actions {position:sticky;top:48px;z-index:1;display:flex;align-items:center;gap:6px;padding:5px;background:#eef5ff}
+.member-actions p {flex:1;max-height:3.6em;overflow:auto}
+.member-actions button {flex:none}
+#team-content .member-grid {grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
+#team-content .member-grid button[aria-pressed=true] {box-shadow:inset 0 0 0 2px #658aff}
+@media(max-height:540px){.member-actions {top:38px}.lineup-head button{padding:4px 6px;font-size:12px}}

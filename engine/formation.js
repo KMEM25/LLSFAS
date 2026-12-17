@@ -72,6 +72,51 @@
     if (!dialog.open) dialog.showModal();
   }
   $("team-close").onclick = () => dialog.close();
+  $("batch-members").onclick = () => {
+    open("batch-members");
+    const chosen=[], limit=draft.length, tiles=new Map();
+    const bar=make("div"), order=make("p");
+    bar.className="member-actions";
+    order.setAttribute("aria-live","polite");
+    const apply=button(t("적용","決定","Apply"),()=>{
+      if(chosen.length!==limit)return;
+      renderLineup(chosen.map(member=>draft.find(s=>s.member===member)||{member}));
+      dialog.close();
+    });
+    function update(){
+      order.textContent=chosen.length+" / "+limit+"   "+chosen.map(id=>localName(members.get(id))).join(" → ");
+      apply.disabled=chosen.length!==limit;
+      for(const [id,tile] of tiles){
+        const index=chosen.indexOf(id);
+        tile.disabled=index<0 && chosen.length===limit;
+        tile.setAttribute("aria-pressed",String(index>=0));
+        tile.lastChild.textContent=(index<0?"":(index+1)+". ")+localName(members.get(id));
+      }
+    }
+    bar.append(button(t("초기화","クリア","Clear"),()=>{chosen.length=0;update();}),apply,order);
+    content.append(bar,make("p",t("선택 순서대로 배치합니다. 다시 누르면 선택이 취소됩니다.","選択順に配置します。再タップで解除します。","Pick in slot order. Tap again to remove.")));
+    for(const [key,label] of Object.entries(groupLabels)){
+      const group=[...members.values()].filter(m=>m.group===Number(key));
+      const grid=make("div");
+      grid.className="batch-grid member-grid";
+      content.append(button(tr(label)+" · "+t("빈칸 채우기","空きを埋める","Fill empty slots"),()=>{
+        for(const m of group)if(chosen.length<limit&&!chosen.includes(m.id))chosen.push(m.id);
+        update();
+      }),grid);
+      for(const m of group){
+        const tile=button("",()=>{
+          const index=chosen.indexOf(m.id);
+          if(index<0)chosen.push(m.id);else chosen.splice(index,1);
+          update();
+        });
+        tile.append(iconImage("member",m),make("span"));
+        grid.append(tile);
+        tiles.set(m.id,tile);
+      }
+    }
+    update();
+    dialog.scrollTop=0;
+  };
   $("sets").onclick = () => {
     open("sets");
     const sets = new Map();
@@ -197,6 +242,7 @@
   function labels() {
     rotate.textContent = t("휴대폰을 가로로 돌려 주세요. 회전 잠금도 확인해 주세요.","端末の回転ロックを解除し、横向きにしてください。","Unlock rotation and turn your phone sideways.");
     $("teams").textContent = t("편성 저장·불러오기","編成保存・読込","Saved units");
+    $("batch-members").textContent = t("일괄 편성","一括編成","Group lineup");
     $("sets").textContent = t("의상 일괄 변경","衣装一括変更","Outfit sets");
     $("swap-tip").textContent = t("번호를 드래그하거나 두 번호를 탭해 멤버와 의상을 함께 교환하세요.  ★ 센터","番号をドラッグ、または2つタップして入れ替え。 ★ センター","Drag a number or tap two numbers to swap members with outfits.  ★ Center");
     $("wide").title = t("가로 전체화면","横画面","Landscape fullscreen");
