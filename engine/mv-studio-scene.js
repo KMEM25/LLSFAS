@@ -2505,7 +2505,7 @@
       // The native ShadowComponent runs before the member manager's LateUpdate.
       const advancingShadow = playing && Number.isFinite(frameTimestamp);
       const shadowParameters = global.MVStudioMemberShadow?.sample?.(memberShadowTracks, currentTime) ?? null;
-      for (const record of records) record.memberShadow?.update(defaultMemberShadows, advancingShadow, shadowParameters, memberShadowPrefabs);
+      for (const record of records) if (!record.hasuRig) record.memberShadow?.update(defaultMemberShadows, advancingShadow, shadowParameters, memberShadowPrefabs);
       for (const record of records) record.physics?.frame?.("late", currentTime, physicsStep, settings, record.motion, physicsTiming?.order);
       // Unity gates both native member spot light tracks on the Area quality value.
       const shaftTemplates = records.find(record => record.shaftTemplates)?.shaftTemplates;
@@ -2550,7 +2550,11 @@
           if (record.root.visible) record.propMaterial.setLiveLighting?.(live);
         }
       }
-      for (const record of records) record.hasuRig?.update(currentTime);
+      for (const record of records) if (record.hasuRig) {
+        record.hasuRig.update(currentTime);
+        // Sample contact after retargeting and foot-height correction.
+        record.memberShadow?.update(defaultMemberShadows, advancingShadow, shadowParameters, memberShadowPrefabs, record.hasuRig.feet);
+      }
       advanceFocus();
       followFreeView();
       if (viewportDirty || renderHeight !== settings.rendering_resolution) resize();

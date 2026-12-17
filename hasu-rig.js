@@ -83,8 +83,14 @@
   }
 
   function faceRig(model, definition, events, seed) {
-    const normal = definition?.mouth?.expression_normal;
-    if (!normal) return null;
+    // The exported expression IDs are character-specific (including
+    // Hime's numbered expressions and Kaho's literal "laught").
+    const mouths=definition?.mouth || {}, faces=definition?.face || {};
+    const normal=mouths.expression_normal || mouths["expression_normal-02"];
+    const neutral=faces.expression_normal || faces["expression_normal-02"];
+    const shut={"Face_.Eyelids_Close_L":100,"Face_.Eyelids_Close_R":100,
+      "EyeShadow_.Eyelids_Close_L":100,"EyeShadow_.Eyelids_Close_R":100};
+    const direct=[{},...["A","I","U","E","O"].map(v=>({["Face_.Mouth_"+v]:100}))];
     const targets = new Map(), managed = new Set();
     model.traverse((mesh) => {
       for (const [name, index] of Object.entries(mesh.morphTargetDictionary || {})) {
@@ -98,21 +104,39 @@
         managed.add(target);
         return [target, intensity / 100];
       }));
-    function style(key) {
-      const mouth = definition.mouth[key] || normal;
-      const face = definition.face?.[key] || definition.face?.expression_normal;
+    function style(...keys) {
+      const key=keys.map(k=>"expression_"+k).find(k=>mouths[k] || faces[k]);
+      const mouth=mouths[key] || normal, face=faces[key] || neutral;
       return {
-        mouth: vowels.map((label) => compile(mouth.clips[mouth.params.indexOf(label)])),
-        open: compile(face?.open), blink: compile(face?.blink || definition.face?.expression_normal?.blink),
+        mouth:vowels.map((label,i)=>{
+          for(const bank of [mouth,normal]){
+            const clip=bank?.clips?.[bank.params?.indexOf(label)];
+            if(!clip)continue;
+            const rows=compile(clip);
+            if(rows.length || (!i && !Object.keys(clip).length))return rows;
+          }
+          return compile(direct[i]);
+        }),
+        open:compile(face?.open), blink:compile(face?.blink || neutral?.blink || shut),
       };
     }
-    const plain = style("expression_normal"), smile = style("expression_smile"), laugh = style("expression_laught");
+    const plain=style("normal","normal-02"), smile=style("smile","adult-samile","laugh-little","laugh","laught"),
+      laugh=style("laugh","laugh-01","laught","smile");
+    const moods={
+      Trouble:style("trouble","trouble-smile","painful"),
+      Sad:style("sad","painful"), Angry:style("angry","serious","serious-strong","cool"),
+      Shy:style("shy","bitter-smile","bitter-smile-01","smile"),
+      WideOpen:style("surprised-little","surprise-little","surprise","notice")
+    };
     const sources = events.flatMap((event) => {
+      if ((event.kind==="mouth" || event.kind==="eyes") && Object.hasOwn(moods,event.label))
+        return [{event,mood:moods[event.label]}];
       if (event.kind === "eyes" && eyeCues[event.label]) return [{event, eye: eyeCues[event.label]}];
       if (event.kind !== "mouth") return [];
       const vowel = vowelIndex(event);
       if (vowel >= 0) return [{event, vowel}];
-      if (event.index === 7 || event.index === 8) return [{event, expression: event.index}];
+      if (event.index === 7 || event.index === 8 || /^(Smile|Laugh)$/i.test(event.label))
+        return [{event, expression: event.index===8 || /^Laugh$/i.test(event.label) ? 8 : 7}];
       return [];
     }).sort((a, b) => a.event.start - b.event.start);
     // Start at the first cue that could still overlap this second, even
@@ -128,6 +152,7 @@
     return (time) => {
       blend.fill(0);
       let left = 0, right = 0, smileWeight = 0, laughWeight = 0;
+      let mood=plain,moodWeight=0;
       const second=Math.floor(time);
       if(!cueStart.has(second)){
         let start=0;
@@ -144,7 +169,9 @@
         if (event.start > time) break;
         if (time > event.start + event.duration) continue;
         const weight = window.ViewerMotionTimeline.weight(event, time);
-        if (source.eye) {
+        if(source.mood){
+          if(weight>moodWeight){mood=source.mood;moodWeight=weight;}
+        } else if (source.eye) {
           const [l, r, smileEye] = source.eye;
           left = Math.max(left, l * weight);
           right = Math.max(right, r * weight);
@@ -163,9 +190,10 @@
       const closed = [left, right, both], opened = [1 - left, 1 - right, 1 - both];
       const total = blend.reduce((sum, value) => sum + value, 0);
       blend[0] += Math.max(0, 1 - total);
-      const combined = Math.max(1, smileWeight + laughWeight);
+      const combined = Math.max(1, smileWeight + laughWeight + moodWeight);
       for (const target of managed) target.mesh.morphTargetInfluences[target.index] = 0;
-      for (const [look, amount] of [[plain, Math.max(0, 1 - smileWeight - laughWeight)],
+      for (const [look, amount] of [[plain, Math.max(0, 1 - smileWeight - laughWeight - moodWeight)],
+        [mood,moodWeight/combined],
         [smile, smileWeight / combined], [laugh, laughWeight / combined]]) {
         draw(look.open, opened, amount);
         draw(look.blink, closed, amount);
@@ -194,41 +222,68 @@
       }
       uniform.value.fromArray(value);
     }
-    function useStageLighting(material,skin) {
-      material.onBeforeCompile = (shader) => {
-        shader.uniforms.lightSoftness={value:skin ? .67 : 1};
-        shader.uniforms.edgeDir=native?.uRimlightDirection||{value:new T.Vector4()};
-        shader.uniforms.edgeColor=native?.uRimlightColor||{value:new T.Vector4(1,1,1,0)};
-        shader.uniforms.edgePower=native?.uRimglightPower||{value:3};
-        shader.uniforms.edgeGain=native?.uRimglightIntensity||{value:0};
-        shader.vertexShader="varying vec3 mvNormal,mvEye;\n"+shader.vertexShader.replace("#include <project_vertex>",`
-          #include <project_vertex>
-          #ifdef USE_SKINNING
-            mat4 mvBones=skinWeight.x*boneMatX+skinWeight.y*boneMatY+skinWeight.z*boneMatZ+skinWeight.w*boneMatW;
-            mvNormal=normalMatrix*mat3(bindMatrixInverse*mvBones*bindMatrix)*normal;
-          #else
-            mvNormal=normalMatrix*normal;
-          #endif
-          mvEye=-mvPosition.xyz;`);
-        shader.fragmentShader="varying vec3 mvNormal,mvEye;uniform vec4 edgeDir,edgeColor;uniform float edgePower,edgeGain,lightSoftness;\n"+shader.fragmentShader;
-        shader.uniforms.hasuAmbient = native?.uAmbientColor || ambient;
-        shader.uniforms.hasuTint = native?.uTintColor || tint;
-        shader.fragmentShader = "uniform vec4 hasuAmbient;\nuniform vec4 hasuTint;\n" + shader.fragmentShader;
-        shader.fragmentShader = shader.fragmentShader.replace("#include <encodings_fragment>", [
-          "gl_FragColor.rgb = LinearTosRGB(gl_FragColor).rgb;",
-
-          "vec3 n=normalize(mvNormal)*(gl_FrontFacing?1.:-1.);",
-          "vec3 sun=normalize(mat3(viewMatrix)*vec3(-3.,7.,4.)-edgeDir.xyz*.32);",
-          "float lit=smoothstep(-.31,.23,dot(n,sun));",
-          "float border=pow(1.-clamp(dot(n,normalize(mvEye-edgeDir.xyz)),0.,1.),max(.8,edgePower));",
-          "gl_FragColor.rgb*=mix(1.-.17*lightSoftness,1.,lit);",
-          "gl_FragColor.rgb = mix(gl_FragColor.rgb, hasuAmbient.rgb, hasuAmbient.a);",
-          "gl_FragColor.rgb *= mix(vec3(1.0), hasuTint.rgb, hasuTint.a);",
-          "gl_FragColor.rgb+=edgeColor.rgb*min(.22,edgeColor.a*edgeGain*.42)*border*lightSoftness;",
-          "gl_FragColor.rgb = max(gl_FragColor.rgb, vec3(0.0));",
-        ].join("\n"));
+    // Reuse AS/Member's skinned vertex, gamma-space colour, ambient,
+    // tint and rim passes. The Fes exporter has no AS per-vertex mask
+    // or rim map, so supply a conservative mask for skin and clothing.
+    const as=window.SifasMaterial;
+    const outlines=[];
+    function memberMaterial(node,source) {
+      const skin=/face|eye|brow|skin|mouth/i.test(node.name+" "+source.name);
+      const uniforms={
+        uAmbientColor:native?.uAmbientColor || ambient, uTintColor:native?.uTintColor || tint,
+        uRimlightDirection:native?.uRimlightDirection || {value:new T.Vector4()},
+        uRimlightColor:native?.uRimlightColor || {value:new T.Vector4()},
+        uRimglightIntensity:native?.uRimglightIntensity || {value:0},
+        uRimglightPower:native?.uRimglightPower || {value:2},
+        uMainTex:{value:source.map},uMainTexMipmapBias:{value:0},
+        uResolutionRatio:native?.uResolutionRatio || {value:1},
+        uOutlineScale:{value:1},uOutlineEdited:{value:0},uOutlineQuantized:{value:1},
+        uMask:{value:skin ? .24 : .52}
       };
-      material.customProgramCacheKey = () => "hasu-mv-stage-lighting";
+      source.map.encoding=T.LinearEncoding;
+      source.map.needsUpdate=true;
+      const params={uniforms,skinning:!!node.isSkinnedMesh,morphTargets:!!node.morphTargetInfluences,
+        stencilWrite:true,stencilRef:1,stencilFunc:T.AlwaysStencilFunc,stencilZPass:T.ReplaceStencilOp};
+      const fragmentShader="uniform float uMask;\n"+as.fragmentShader
+        .replace("texture2D(uRimlightTex, vSifasUv).r","uMask")
+        .replace("rgb += rim * uRimlightColor.rgb;", "rgb += min(rim, .28) * uRimlightColor.rgb;");
+      const main=new T.ShaderMaterial({...params,name:source.name,side:source.side,
+        transparent:source.transparent,depthWrite:source.depthWrite,stencilWrite:!source.transparent,
+        defines:{SIFAS_RIMLIGHT:1},vertexShader:as.vertexShader,fragmentShader});
+      if(source.transparent){
+        uniforms.uOpacity={value:source.opacity};
+        main.fragmentShader="uniform float uOpacity;\n"+fragmentShader.replace("vec4(rgb, mainSample.a)", "vec4(rgb, mainSample.a*uOpacity)");
+      }
+      main.userData.sifas={version:1,shader:"AS/Member",pipeline:"gamma"};
+      main.userData.mvStageMemberDepthRim=uniforms.uRimglightIntensity;
+      return main;
+    }
+    function outline(node){
+      const main=node.material;
+      if(!main.userData?.sifas || main.transparent || !node.isSkinnedMesh)return;
+      const geometry=node.geometry;
+      const count=geometry.attributes.position.count;
+      const mask=new Uint8Array(count*4).fill(255);
+      const width=/skin|face/i.test(node.name) ? 105 : 148;
+      for(let i=0;i<mask.length;i+=4){mask[i]=width;mask[i+1]=0;}
+      geometry.setAttribute("_sifas_color",new T.Uint8BufferAttribute(mask,4,true));
+      geometry.userData.mvStageCameraDepth={kind:"member",queue:2000};
+      if(/eye|brow|mouth/i.test(node.name))return;
+      const line=new T.ShaderMaterial({uniforms:main.uniforms,side:T.BackSide,
+        vertexShader:as.outlineVertexShader,fragmentShader:as.outlineFragmentShader,
+        skinning:true,morphTargets:main.morphTargets});
+      line.defaultAttributeValues._sifas_outline_width=[-1];
+      line.userData.viewerHelper=true;
+      const helper=new T.SkinnedMesh(geometry,line);
+      helper.userData.viewerHelper=helper.userData.sifasOutline=true;
+      helper.name="SIFAS outline";
+      helper.frustumCulled=false;
+      helper.renderOrder=node.renderOrder+.01;
+      helper.bindMode=node.bindMode;
+      helper.bind(node.skeleton,node.bindMatrix);
+      helper.morphTargetInfluences=node.morphTargetInfluences;
+      helper.morphTargetDictionary=node.morphTargetDictionary;
+      node.add(helper);
     }
     model.traverse((node) => {
       if (node.userData.active === false || /^(EyeLens|EyeShadow)(?:_|$)/.test(node.name)) node.visible = false;
@@ -252,31 +307,38 @@
             source.map.anisotropy=4;
             source.map.needsUpdate=true;
           }
-          const material = new T.MeshBasicMaterial(config);
+          const material = source.map && !source.alphaTest
+            ? memberMaterial(node,source) : new T.MeshBasicMaterial(config);
           if (/EyeHi|Highlight/i.test(source.name)) {
             material.transparent = true;
             material.blending = T.AdditiveBlending;
-            material.opacity *= .75;
+            if(material.uniforms?.uOpacity)material.uniforms.uOpacity.value*=.75;
+            else material.opacity *= .75;
             material.depthWrite = false;
           }
-          useStageLighting(material,/face|eye|mouth|brow|skin/i.test(node.name+" "+source.name));
+
           oldMaterials.add(source);
           cache.set(source, material);
         }
         return cache.get(source);
       };
       node.material = Array.isArray(node.material) ? node.material.map(adjust) : adjust(node.material);
+      if(!Array.isArray(node.material))outlines.push(node);
     });
     model.traverse((node) => {
       if (node.isMesh) for (const material of [].concat(node.material)) oldMaterials.delete(material);
     });
     for (const source of oldMaterials) source.dispose();
-    return (lighting) => {
+    const setLighting = (lighting) => {
       if (native) return;
       setColor(ambient, lighting?.ambient, 0);
       if (lighting?.tint) setColor(tint, lighting.tint, 0);
       else tint.value.set(1, 1, 1, 0);
     };
+    // Build helpers after the cloth and face bindings so they share the
+    // solved geometry and do not get independent animation tracks.
+    setLighting.addOutlines=()=>outlines.forEach(outline);
+    return setLighting;
   }
 
   // Work in the pelvis bind frame so turning and jumping do not pull the hem.
@@ -663,8 +725,10 @@
     const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
     const solveLegs=lowerBody(T,model,byName);
     const sampleFace = faceRig(model, face, events || [], slot);
+    setLighting.addOutlines();
 
-    return { setLighting, update(time) {
+    const feet=new Map(pairs.filter(pair=>pair.human.endsWith("Toes")).map(pair=>[pair.from,pair.to]));
+    return { setLighting, feet, update(time) {
       sourceRoot.updateWorldMatrix(true, false);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
       hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);

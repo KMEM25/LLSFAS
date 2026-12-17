@@ -150,7 +150,7 @@
       // prefabSet: the stage's shadow prefabs (see prefabs); they replace the
       // costume's shadows, and ApplyShadowIndex keeps only parameters.index
       // (0 from Initialize without a track) active.
-      update(compatible, advancing, parameters, prefabSet) {
+      update(compatible, advancing, parameters, prefabSet, feet) {
         if (disposed) return;
         const scaleX = parameters ? parameters.scaleX : 1, scaleZ = parameters ? parameters.scaleZ : 1;
         const stageMeshes = instances(prefabSet), activeIndex = parameters ? parameters.index : 0;
@@ -159,7 +159,7 @@
           const sideMeshes = stageMeshes?.[side];
           if (sideMeshes) mesh.visible = false;
           if (!compatible && !sideMeshes) { mesh.visible = false; continue; }
-          toe.getWorldPosition(worldToe);
+          (feet?.get(toe) || toe).getWorldPosition(worldToe);
           const current = Math.min(limit, Math.max(0, f32(height - f32(worldToe.y))));
           const difference = f32(current - entry.factor);
           // LateUpdate writes the position each frame and changes the saved

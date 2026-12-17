@@ -764,6 +764,7 @@ function showStep(step) {
 }
 
 function clearPlayback(keepScene = false) {
+  cancelEnding();
   clearTimeout(lineupTimer);
   if (staticLibrary) setWarmProgress(null,0);
   if (preparation) keepScene = false;
@@ -1168,7 +1169,33 @@ function updateTime() {
 // Use soundtrack time for the director. It can also drive a future note chart.
 const offset = () => project?.soundtrack?.offset || 0;
 
+let ending;
+function cancelEnding(){
+  if(!ending)return;
+  clearTimeout(ending.timer);
+  ending.cover.remove();
+  ending=undefined;
+}
+
+function finishPlayback(){
+  if(!playing || !project || currentStep!=="watch" || ending)return;
+  stop();
+  playhead=project.duration;
+  updateTime();
+  const cover=document.createElement("div");
+  cover.setAttribute("aria-hidden","true");
+  cover.style.cssText="position:absolute;inset:0;background:black;z-index:10000;pointer-events:none";
+  player.append(cover);
+  const ms=matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 700;
+  if(ms)cover.animate([{opacity:0},{opacity:1}],{duration:ms,fill:"both"});
+  const timer=setTimeout(()=>{
+    if(ending?.cover===cover && currentStep==="watch")history.go(-2);
+  },ms);
+  ending={cover,timer};
+}
+
 function seek(value) {
+  cancelEnding();
   if (!project) return;
   playhead = Math.max(0, Math.min(project.duration, value));
   audio.currentTime = Math.max(0, playhead + offset());
@@ -1195,7 +1222,7 @@ function tick(now) {
   playhead = Math.min(project.duration, timing.time);
   scene.playbackFrame(playhead, now);
   updateTime();
-  if (playhead >= project.duration) stop();
+  if (playhead >= project.duration) finishPlayback();
   else animation = requestAnimationFrame(tick);
 }
 
@@ -1402,8 +1429,8 @@ $("picker").addEventListener("close", () => {
   $(`${picker.kind}-${picker.index + 1}`)?.focus();
   picker = null;
 });
-$("back-library").addEventListener("click",()=>history.go(currentStep==="watch"?-2:-1));
-$("back-lineup").addEventListener("click",()=>history.back());
+$("back-library").addEventListener("click",()=>{cancelEnding();history.go(currentStep==="watch"?-2:-1)});
+$("back-lineup").addEventListener("click",()=>{cancelEnding();history.back()});
 window.addEventListener("popstate",event=>{
   const step=event.state?.mvStep||"library";
   document.querySelectorAll("dialog[open]").forEach(d=>d.close());
@@ -1437,12 +1464,7 @@ $("play").addEventListener("click", togglePlayback);
 $("timeline").addEventListener("change", () => seek(Number($("timeline").value)));
 $("volume").addEventListener("input", () => { audio.volume = Number($("volume").value); });
 audio.volume = Number($("volume").value);
-audio.addEventListener("ended", () => {
-  if (!project) return;
-  stop();
-  playhead = project.duration;
-  updateTime();
-});
+audio.addEventListener("ended", finishPlayback);
 $("camera").addEventListener("click", () => {
   orbit = !orbit;
   $("camera").setAttribute("aria-pressed", String(orbit));
