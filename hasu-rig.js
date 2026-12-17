@@ -347,6 +347,7 @@
     const legs=["Left","Right"].map(side=>["UpperLeg","LowerLeg","Foot","Toes"].map(k=>pairs.get(side+k)));
     if(legs.some(l=>!l[0]||!l[1]||!l[2])) return ()=>{};
     const inverse=new T.Matrix4().copy(hip.matrixWorld).invert();
+    const gravity=V(), lastGravity=V();
     const point=(bone,v)=>bone.getWorldPosition(v).applyMatrix4(inverse);
     const drivers=legs.map(([top,knee,foot])=>{
       const pivot=point(top.to,V()), rest=point(knee.to,V()).sub(pivot);
@@ -491,9 +492,11 @@
         point(d.knee.to,d.move).sub(d.pivot).sub(d.rest);
         point(d.foot.to,d.shin).sub(d.pivot).sub(d.ankle).sub(d.move);
       }
-      if(solved && drivers.every((d,i)=>d.move.distanceToSquared(lastLegs[i].move)<toleranceSq &&
+      gravity.set(0,-1,0).transformDirection(inverse);
+      if(solved && gravity.distanceToSquared(lastGravity)<1e-6 && drivers.every((d,i)=>d.move.distanceToSquared(lastLegs[i].move)<toleranceSq &&
           d.shin.distanceToSquared(lastLegs[i].shin)<toleranceSq))return;
       drivers.forEach((d,i)=>{lastLegs[i].move.copy(d.move);lastLegs[i].shin.copy(d.shin)});
+      lastGravity.copy(gravity);
       solved=true;
       updateLimits();
       for(let j=0;j<capsules.length;j++){
@@ -515,11 +518,20 @@
       }
       // A horizontal thigh needs the front panel to turn over the knee.
       // Rotating about the waistband avoids stretching it by a full leg length.
-      let bend=0;
+      let bend=0, elevation=0;
       for(let j=0;j<4;j+=2){
         const c=capsules[j];
-        bend=Math.max(bend,Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span)));
+        // A bow rotates the pelvis while the thighs still point down.
+        // Only a thigh actually raised against gravity needs a hem lift.
+        const local=Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span));
+        const raised=c.dir.angleTo(gravity);
+        elevation=Math.max(elevation,raised);
+        bend=Math.max(bend,Math.min(local,raised));
       }
+      // With planted legs, let the free fabric hang below the waistband.
+      const drape=(1-T.MathUtils.smoothstep(elevation,.58,1.04))*
+        T.MathUtils.smoothstep(gravity.dot(front),.06,.36);
+
       const mix=T.MathUtils.smoothstep(bend,.48,1.15);
       const doubleBend=T.MathUtils.smoothstep(Math.min(capsules[0].forward,capsules[2].forward),.17,.30);
       const angle=Math.min(1.49,Math.max(0,bend-.06)*1.18)-.21*doubleBend;
@@ -596,6 +608,8 @@
             tmp.addScaledVector(down,drop).addScaledVector(front,-drop*.24);
             v.lerp(tmp,Math.min(1,w*1.65)*mix*verts[index].wrap);
           }
+          // Preserve the authored skinning when the pelvis tips over planted legs.
+          if(drape)v.lerp(p,drape);
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
         }

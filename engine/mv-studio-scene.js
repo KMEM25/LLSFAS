@@ -2415,6 +2415,7 @@
       }
       if (!panels.length) return;
       const v = new T.Vector3(), upAxis = new T.Vector3(0,1,0), turn = new T.Quaternion();
+      const gravity = new T.Vector3(), inverseHip = new T.Matrix4();
       return {
         restore(){
           for (const p of panels) if (p.active) {
@@ -2423,21 +2424,25 @@
           }
         },
         apply(){
+          // A tilted pelvis alone must not trigger the raised-knee guard.
+          hip.updateWorldMatrix(true,false);
+          gravity.set(0,-1,0).transformDirection(inverseHip.copy(hip.matrixWorld).invert());
           for (const l of legs) {
             v.copy(l.knee.position).applyQuaternion(l.top.quaternion);
-            l.bend=Math.atan2(Math.max(0,v.z),Math.max(.015,-v.x));
+            l.bend=Math.min(v.angleTo(gravity), Math.atan2(Math.max(0,v.z),Math.max(.015,-v.x)));
           }
           const peak=Math.max(legs[0].bend,legs[1].bend);
           if (peak<.52) return;
           for (const p of panels) {
-            const bend=p.leg<0?peak:Math.max(legs[p.leg].bend,peak*.58);
+            const bend=p.leg<0?peak:legs[p.leg].bend;
+            if (bend<=.52) continue;
             v.set(1,0,0).applyQuaternion(p.joint.quaternion).applyQuaternion(p.node.quaternion);
             const current=Math.atan2(v.z,-v.x);
             const need=Math.min(1.46,bend-.17)*p.weight-current;
             if (need<=0) continue;
             p.rest.copy(p.node.quaternion);
             p.active=true;
-            const delta=Math.min(1.35,need)*T.MathUtils.smoothstep(peak,.52,1.1);
+            const delta=Math.min(1.35,need)*T.MathUtils.smoothstep(bend,.52,1.1);
             p.node.quaternion.premultiply(turn.setFromAxisAngle(upAxis,delta));
           }
         }
