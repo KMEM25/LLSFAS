@@ -338,3 +338,7 @@ body:has(#song-view:not([hidden]) #lineup-panel:not([hidden])) {
 }
 #slots [id^=member-] {touch-action:none;user-select:none;cursor:grab}
 #slots [id^=member-] img {-webkit-user-drag:none}
+
+#songs .song-card[data-group="4"] {--stripe:#790218;--tint:#ad324c}
+#songs .song-card[data-group="4"] .song-meta {color:white;text-shadow:0 1px 3px #540012,0 0 4px #540012}
+#songs .song-card[data-group="4"] .song-meta span {color:#fff3f5}

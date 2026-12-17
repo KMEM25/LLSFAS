@@ -1,0 +1,20 @@
+// Run from the repository root with node fes-src/build.mjs PATH_TO_HASU_WEB_READER
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+if (!process.argv[2]) throw Error("Pass the Hasu Web Reader directory");
+const reader=resolve(process.argv[2]);
+const {build}=await import(pathToFileURL(resolve(reader,'node_modules/esbuild/lib/main.js')));
+import {readFileSync} from "node:fs";
+await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true,minify:true,format:"esm",outfile:"engine/fes.js",define:{"import.meta.env":"{}"},banner:{js:"// Fes x LIVE playback based on Hasu Web Reader (LiveStage and motion)."},plugins:[{name:"catalog",setup(b){
+ b.onLoad({filter:/LiveStage\.ts$/},({path})=>({loader:"ts",contents:readFileSync(path,"utf8").replaceAll("\r\n","\n")
+ .replace("${this.assetBase}/costume/${costume}/${costume}_avatar.json","${new URL('/api/hasu/avatar/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")
+ .replace("${this.assetBase}/face/${costume}_face.json","${new URL('/api/hasu/face/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")
+ .replace("${dir}/${costume}.glb","${new URL('/api/hasu/model/',this.assetBase)}${Number(costume.slice(11))+3000000000}.glb")
+ .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig);')
+ .replace('this.applyPose(rig, pose);','this.applyPose(rig, pose);rig.sifas?.(t,this.lips.sample(src.cid,t));')
+ .replace('else this.controls.update();\n    this.render();','else if(this.onAir && this.autoCamera)this.autoCamera(t);else this.controls.update();\n    this.render();')
+ .replace('await fetch(`${this.assetBase}/stage/${stage}_timed.json`)','await (stage==="3d_stage_02"?fetch(`${this.assetBase}/stage/${stage}_timed.json`):Promise.resolve(new Response(null,{status:404})))')
+ .replace('await fetch(`${this.liveBase}/props.json`)','await Promise.resolve(new Response(null,{status:404}))')
+ .replace('await fetch(`${this.liveBase}/renderers.json`)','await (this.index.dmx?fetch(`${this.liveBase}/renderers.json`):Promise.resolve(new Response(null,{status:404})))')
+ .replace('await fetch(`${this.liveBase}/dmx.json`)','await (this.index.dmx?fetch(`${this.liveBase}/dmx.json`):Promise.resolve(new Response(null,{status:404})))')}));
+}}]});

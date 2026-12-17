@@ -12,3 +12,7 @@
 !/engine/**/
 !/engine/**/*.js
 !/engine/**/LICENSE
+
+!/fes-src/
+!/fes-src/*.ts
+!/fes-src/build.mjs

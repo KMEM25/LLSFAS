@@ -1,0 +1,84 @@
+import {LiveStage} from '@reader/src/live/LiveStage.ts';
+import {ChunkStore} from '@reader/src/live/motion.ts';
+import {bridge,autoCamera} from './fbridge';
+export function create(container,root,item) {
+ let stage,store,start,time=0,visible=false,playing=false,frame,observer,serial=0;
+ const base=root+'/'+item.date;
+ function draw(){
+   if(stage && stage.needsUpdate(start+time))stage.update(start+time);
+ }
+ function idle(){
+   cancelAnimationFrame(frame);
+   if(visible&&!playing&&stage){draw();frame=requestAnimationFrame(idle)}
+ }
+ function dispose(){
+   serial++;cancelAnimationFrame(frame);observer?.disconnect();stage?.dispose();stage=null;
+ }
+ return {
+   dispose,resize(){stage?.resize()},setVisible(v){visible=v;if(v)stage?.resize();idle()},
+   setPlaying(v){playing=v;idle()},seek(t){time=t;draw()},playbackFrame(t){time=t;draw()},
+   setCamera(mode){stage?.setOnAir(mode!=='orbit');idle()},resetOrbit(){stage?.setCamera('front');idle()},
+   freeView:{state:()=>({distance:stage.controls.getDistance()}),setDistance(d){
+    const target=stage.controls.target;
+    stage.camera.position.sub(target).setLength(Math.min(80,Math.max(.2,d))).add(target);
+    stage.controls.update();
+   }},
+   async load(project,{onProgress}){
+     dispose();const run=serial;time=0;
+     const r=await fetch(base+'/'+(item.key==='882'?'index':item.key)+'.json');if(!r.ok)throw Error('Fes index '+r.status);
+     const index=await r.json();if(run!==serial)return;
+     index.members=item.singers.map(id=>index.members.find(m=>m.characterId===id-100000));
+     index.members.forEach((m,j)=>{
+       const change=item.changes?.[m.characterId];
+       if(!change)return;
+       const recorded=m.costumes[0],first=item.default[j].costume;
+       m.costumes=[{...recorded,costume:'3d_costume_'+(first-3000000000)}];
+       if(project.performers[j].costume===first)m.costumes.push({...recorded,from:change[0]});
+     });
+     index.dmx=item.dmx;
+     start=index.timelines[0].start;
+     store=new ChunkStore(base,index);store.prefetch(start);
+     stage=new LiveStage(container,store,index,root,base);stage.useAstc=false;
+     if(!stage.textureCap && index.members.length>=5)stage.textureCap=1024;
+     if(item.changes)stage.textureCap=512;
+     observer=new ResizeObserver(()=>stage?.resize());observer.observe(container);
+     const substitutes=new Map(),cast=new Map();
+     stage.autoCamera=t=>autoCamera(stage,t-start);
+     for(const source of [stage.lips,stage.subs]){
+       const cache=source.chunks,url=cache.urlFor;
+       if(typeof url==='function')cache.urlFor=i=>index.chunks.some(x=>Math.round(x.start/index.chunkSeconds)===i)?url(i):null;
+     }
+     await Promise.all(project.performers.map(async (slot,j)=>{
+       const cid=index.members[j].characterId;
+       if(!slot.glb){if(slot.costume===item.default[j].costume)return;cast.set(cid,{costume:'3d_costume_'+(slot.costume-3000000000)});return}
+       const gltf=await stage.loader.loadAsync(slot.glb);
+       substitutes.set(cid,{model:gltf.scene,controls:slot.controls});
+     }));
+     if(run!==serial)return;
+     let rigError;
+     stage.onRig=(cid,rig)=>{
+       const sub=substitutes.get(cid);
+       if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls)}catch(e){rigError=e;throw e}}
+     };
+     stage.setCast(cast);
+     const timeline=index.timelines[0].timeline;
+     stage.timelineCams?.keep(null,timeline);
+     stage.setOnAir(true);stage.setStage(true);stage.preload(start);
+     const end=performance.now()+120000;
+     while(run===serial){
+       draw();
+       const n=stage.loadedModels();
+       onProgress({done:n.loaded,total:n.total+1});
+       if(rigError)throw rigError;
+       if(n.missing)throw Error('Fes costume unavailable');
+       if(store.isReady(start)&&!stage.stageLoading&&!stage.pendingStageModels(start).length&&(stage.lowMemory?stage.rigsLoading()===0:n.loaded===n.total)&&stage.venue&&(!item.dmx||stage.dmx&&stage.lighting)&&(!index.camera||stage.cameraTrack)&&(!item.cam||stage.timelineCams.ready.get(timeline)))break;
+       if(performance.now()>end)throw Error('Fes stage load timeout');
+       await new Promise(resolve=>setTimeout(resolve,120));
+     }
+     idle();
+   },
+   diagnostics(){return stage?.diagnostics()}
+ }
+}
+
+

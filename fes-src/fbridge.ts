@@ -1,0 +1,153 @@
+import * as T from '@reader/node_modules/three/build/three.module.js';
+  const sourceNames = {
+    Hips: "Hips", Spine: "Spine", Chest: "Spine1", UpperChest: "Spine2", Neck: "Neck", Head: "Head",
+  };
+  for (const side of ["Left", "Right"]) {
+    for (const [human, source] of Object.entries({
+      UpperLeg: "UpLeg", LowerLeg: "Leg", Foot: "Foot", Toes: "ToeBase",
+      Shoulder: "Shoulder", UpperArm: "Arm", LowerArm: "ForeArm", Hand: "Hand",
+    })) sourceNames[side + human] = side + source;
+    for (const finger of ["Thumb", "Index", "Middle", "Ring", "Little"]) {
+      for (const [index, joint] of ["Proximal", "Intermediate", "Distal"].entries()) {
+        sourceNames[side + finger + joint] = side + "Hand" + (finger === "Little" ? "Pinky" : finger) + (index + 1);
+      }
+    }
+  }
+
+  function jointDepth(node) {
+    let depth = 0;
+    for (; node.parent; node = node.parent) depth++;
+    return depth;
+  }
+
+    function attachDetachedFace(root) {
+      const name = node => node?.userData.originalName || node?.name.replace(/__\d+$/, "");
+      let anchor;
+      const detached = [];
+      root.traverse(node => {
+        if (name(node) !== "Head_Face") return;
+        if (name(node.parent) === "Head_All") anchor = node;
+        else if (/_facedynamic$/i.test(name(node.parent))) detached.push(node);
+      });
+      if (!anchor) return;
+      for (const face of detached) {
+        if (!face.children.some(child => name(child) === "Face_Root")) continue;
+        anchor.parent.add(face);
+        face.position.copy(anchor.position);
+        face.quaternion.copy(anchor.quaternion);
+        face.scale.copy(anchor.scale);
+        face.updateMatrix();
+      }
+    }
+
+
+export function bridge(rig,model,controls){
+    const sourceRoot=rig.model,source=new Map(),target=new Map(),morphs=new Map();
+    attachDetachedFace(model);
+    for(const [key,i] of Object.entries(rig.solver.av.bones))if(rig.nodes[i])source.set(key,rig.nodes[i]);
+    sourceRoot.traverse(n=>{if(n.isMesh)n.layers.disableAll()});
+    model.traverse(n=>{
+      if(n.userData.originalName)target.set(n.userData.originalName,n);
+      if(n.isMesh){
+        n.frustumCulled=false;
+        if(n.morphTargetInfluences){
+          let a=n;while(a&&a.userData.elichika_node==null)a=a.parent;
+          if(a)morphs.set(a.userData.elichika_node,n.morphTargetInfluences);
+        }
+      }
+    });
+    const channels=['mouth-a','mouth-i','mouth-u','mouth-e','mouth-o','mouth-closed','eyes-closed'].map(id=>
+      (controls?.find(c=>c.id===id)?.targets||[]).map(t=>[morphs.get(t.node),t.index]));
+    sourceRoot.add(model);
+    sourceRoot.updateWorldMatrix(true, true);
+    const rootQ = new T.Quaternion(), invRoot = new T.Quaternion(), q = new T.Quaternion();
+    sourceRoot.getWorldQuaternion(rootQ);
+    invRoot.copy(rootQ).invert();
+    const pairs = [];
+    for (const [human, name] of Object.entries(sourceNames)) {
+      const from = source.get(human), to = target.get(name);
+      if (!from || !to) continue;
+      const sourceInverse = from.getWorldQuaternion(new T.Quaternion()).premultiply(invRoot).invert();
+      const targetRest = to.getWorldQuaternion(new T.Quaternion()).premultiply(invRoot);
+      pairs.push({human, from, to, sourceInverse, targetRest});
+    }
+    pairs.sort((a, b) => jointDepth(a.to) - jointDepth(b.to));
+    // Match segment directions in root space before applying the animated
+    // world rotation delta. The source rests in A-pose, the target in T-pose.
+    const byName = new Map(pairs.map(pair => [pair.human, pair]));
+    function segment(start, end, key) {
+      return end[key].getWorldPosition(new T.Vector3())
+        .sub(start[key].getWorldPosition(new T.Vector3())).applyQuaternion(invRoot);
+    }
+    let legRatio = 1;
+    for (const side of ["Left", "Right"]) {
+      for (const chain of [["Shoulder", "UpperArm", "LowerArm", "Hand"], ["UpperLeg", "LowerLeg", "Foot"]]) {
+        for (let i = 1; i < chain.length; i++) {
+          const start = byName.get(side + chain[i - 1]), end = byName.get(side + chain[i]);
+          if (!start || !end) continue;
+          const correction = new T.Quaternion().setFromUnitVectors(
+            segment(start, end, "to").normalize(), segment(start, end, "from").normalize());
+          start.targetRest.premultiply(correction);
+          // World-space rotations bypass inheritance, including at the wrist.
+          if (chain[i] === "Hand") {
+            for (const pair of pairs) {
+              if (pair === end || (pair.human.startsWith(side) && /Proximal|Intermediate|Distal/.test(pair.human))) {
+                pair.targetRest.premultiply(correction);
+              }
+            }
+          }
+        }
+      }
+      const thigh = byName.get(side + "UpperLeg"), ankle = byName.get(side + "Foot");
+      if (thigh && ankle) legRatio = segment(thigh, ankle, "to").length() / segment(thigh, ankle, "from").length();
+    }
+    const hips = pairs.find((pair) => pair.human === "Hips");
+    if (!hips || pairs.length < 19) throw new Error("The selected Hasunosora costume is missing compatible humanoid joints.");
+    
+    
+
+    const rootTransform = new T.Matrix4();
+    const inverseParent = new T.Matrix4();
+    const sourceRest = sourceRoot.worldToLocal(hips.from.getWorldPosition(new T.Vector3()));
+    const targetRest = sourceRoot.worldToLocal(hips.to.getWorldPosition(new T.Vector3()));
+    const localHip = new T.Vector3(), rotation = new T.Quaternion(), parent = new T.Quaternion();
+    const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
+    
+
+    return (time,mouth) => {
+      sourceRoot.updateWorldMatrix(true, true);
+      rootTransform.copy(sourceRoot.matrixWorld).invert();
+      hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
+      localHip.y *= heightRatio;
+      localHip.add(targetRest).applyMatrix4(sourceRoot.matrixWorld);
+      hips.to.parent.updateWorldMatrix(true, false);
+      inverseParent.copy(hips.to.parent.matrixWorld).invert();
+      hips.to.position.copy(localHip.applyMatrix4(inverseParent));
+      for (const {from, to, sourceInverse, targetRest} of pairs) {
+        from.getWorldQuaternion(q);
+        rotation.copy(q).multiply(sourceInverse).multiply(targetRest);
+        to.parent.getWorldQuaternion(parent).invert();
+        to.quaternion.copy(parent.multiply(rotation)).normalize();
+      }
+
+      const blink=Math.max(0,1-Math.abs((time%3.87)-2.1)/.09);
+      channels.forEach((list,i)=>{for(const [weights,j] of list)if(weights)weights[j]=i===6?blink:mouth[i]});
+    };
+}
+export function autoCamera(stage,t){
+ const pts=[...stage.members.values()].filter(m=>m.present&&m.drawn).map(m=>m.hips);
+ if(!pts.length)return;
+ const center=new T.Vector3();
+ for(const pt of pts)center.add(pt);
+ center.divideScalar(pts.length);
+ const cam=stage.camera,forward=stage.audience.clone().setY(0).normalize();
+ const side=new T.Vector3().crossVectors(new T.Vector3(0,1,0),forward);
+ const beat=Math.floor(t/7),single=beat%3===1;
+ const target=single?pts[Math.floor(beat/3)%pts.length].clone():center;
+ target.y+=single?.34:.02;
+ const spread=Math.max(...pts.map(p=>Math.abs(p.clone().sub(center).dot(side))));
+ const distance=single?2.05:Math.max(3.7,2+(spread+.8)/(Math.max(.7,cam.aspect)*.32));
+ cam.position.copy(target).addScaledVector(forward,distance).addScaledVector(side,Math.sin(t*.26)*distance*.12);
+ cam.position.y+=single?.14:distance*.11;
+ cam.fov=36;cam.lookAt(target);cam.updateProjectionMatrix();
+}
