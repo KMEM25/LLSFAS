@@ -100,7 +100,17 @@ async function packedData(path, signal) {
   lastSongPack = pack;
   return JSON.parse(match[1] === "song" ? JSON.stringify(pack.info) : pack.project, resolveAsset);
 }
+const fesSong = {
+  id:3030882, title:"EdelinieN", artist:"Edel Note · Fes×LIVE 2026.03.30",
+  group:4, kind:"unit", slots:2, singers:[101051,101052], center:[false,false],
+  default:[{member:101051,costume:6033105103},{member:101052,costume:6033105204}],
+  songCostumes:{101051:6033105103,101052:6033105204},
+};
+const fesRoot = dataUrl("/api/fes/v1");
+const fesCover = "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/26/a7/81/26a781e7-9406-56d8-6ce8-9f6caa069341/4540774248186.png/400x400bb.jpg";
+function eligibleMember(item) { return song?.id !== fesSong.id || item.group === 4; }
 async function api(path, options) {
+  if (path === "/api/song/"+fesSong.id) return fesSong;
   try {
     const value = await packedData(path,options?.signal);
     if (value) return value;
@@ -215,7 +225,7 @@ function scheduleWarmup(item, skipCurrent = false) {
     setWarmProgress(null, 0);
     return;
   }
-  const queue = warmCandidates(item, skipCurrent).filter(({id}) => !warmedSongs.has(id));
+  const queue = warmCandidates(item, skipCurrent).filter(({id}) => id !== fesSong.id && !warmedSongs.has(id));
   if (!queue.length) {
     setWarmProgress(item, 100);
     return;
@@ -295,6 +305,7 @@ function lineupKey(id, lineup) {
 }
 
 async function loadPerformance(id, lineup, signal, report) {
+  if (id === fesSong.id) return {performers:lineup,duration:211.846,soundtrack:{url:fesRoot+"/song.m4a",offset:0}};
   const key = lineupKey(id, lineup);
   if (warmedProjects.has(key)) return warmedProjects.get(key);
   const pending = warmup;
@@ -477,6 +488,7 @@ function imageSource(image, src, observer, kind, id) {
 function setCover(image, id, observer) {
   image.hidden = false;
   image.onerror = () => { image.hidden = true; };
+  if (id === fesSong.id) { image.referrerPolicy="no-referrer"; image.src=fesCover; return; }
   imageSource(image, dataUrl("/api/cover/" + id), observer,"cover",id);
 }
 
@@ -495,7 +507,7 @@ function playSongPreview(item) {
   const playback = { id: item.id };
   previewPlayback = playback;
   $("preview-status").textContent = tr("미리듣기 준비 중…");
-  previewAudio.src = dataUrl("/api/preview/" + item.id + ".mp3");
+  previewAudio.src = item.id === fesSong.id ? fesRoot+"/song.m4a" : dataUrl("/api/preview/" + item.id + ".mp3");
   previewAudio.play().then(() => {
     if (previewPlayback === playback) $("preview-status").textContent = tr("미리듣기 재생 중");
   }).catch((error) => {
@@ -681,6 +693,7 @@ async function selectSong(item) {
   if (!info || request.signal.aborted || previewSong?.id !== item.id) return;
   clearPlayback();
   song = info;
+  if (song.id === fesSong.id) memberGroupFilter = 0;
   updateSongHeading();
   setCover($("song-cover"), item.id);
   $("feedback").textContent = "";
@@ -878,7 +891,7 @@ function renderSongFilters() {
       renderSongs();
     }));
   }
-  renderMemberChecks($("song-filter-members"), catalog.members.filter((item) => item.source !== "hasu"),
+  renderMemberChecks($("song-filter-members"), catalog.members.filter((item) => item.source !== "hasu" || fesSong.singers.includes(item.id)),
     songFilters.singers, "가창 멤버", renderSongs);
 }
 
@@ -889,7 +902,7 @@ function pickerItems() {
   const forMember = kind === "member";
   const current = members.get(slot.member);
   const query = $("picker-search").value.trim().toLocaleLowerCase();
-  const choices = forMember ? catalog.members : current.costumes;
+  const choices = forMember ? catalog.members.filter(eligibleMember) : current.costumes;
   const filtered = choices.filter((item) => (!forMember || !memberGroupFilter || item.group === memberGroupFilter)
     && [item.name, localName(item)].join(" ").toLocaleLowerCase().includes(query));
   pickerIcons?.disconnect();
@@ -936,7 +949,7 @@ function pickerFilters() {
   $("costume-controls").hidden = true;
   if (forMember) {
     const groups = [[0, "전체"], ...Object.entries(groupLabels).map(([key, label]) => [Number(key), label])
-      .filter(([key]) => catalog.members.some((item) => item.group === key))];
+      .filter(([key]) => catalog.members.some((item) => eligibleMember(item) && item.group === key))];
     $("picker-groups").replaceChildren(...groups.map(([group, label]) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -969,7 +982,7 @@ function storedLineup(info = song) {
     const saved = JSON.parse(localStorage.getItem(`${storageKey}:${info.id}`)
       || (info.id === 12086 ? localStorage.getItem("sifas-mv-lineup-v1") : null));
     if (Array.isArray(saved) && saved.length === info.default.length
-        && saved.every(({ member, costume }) => members.has(member) && costumes.has(costume)
+        && saved.every(({ member, costume }) => members.has(member) && (info.id !== fesSong.id || members.get(member).group === 4) && costumes.has(costume)
           && (costumes.get(costume).member === member || (!members.get(member).source && !costumes.get(costume).source)))
         && !saved.every(({ member, costume, board }, index) =>
           board !== false && member === info.previousDefault?.[index]?.member && costume === info.previousDefault?.[index]?.costume)) {
@@ -1128,7 +1141,11 @@ async function prepare(lineup, background = false) {
     if (request.signal.aborted) return;
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
-    if (!scene) {
+    if (!scene && song.id === fesSong.id) {
+      const fes = await import("./engine/fes.js?v=1");
+      if (request.signal.aborted) return;
+      scene = fes.create($("stage"),fesRoot);
+    } else if (!scene) {
       scene = window.MVStudioScene.create($("stage"), {
         onError: (message) => feedback(String(message), true),
         onWarning: (message) => console.warn(message),
@@ -1362,6 +1379,8 @@ async function start() {
   $("library-status").textContent = tr("곡 목록을 불러오는 중…");
   try {
     catalog = await api("/api/catalog");
+    catalog.songs.push(fesSong);
+    if (new URLSearchParams(location.search).get("song") === "EdelinieN") $("search").value = fesSong.title;
     members = new Map(catalog.members.map((member) => [member.id, member]));
     costumes = new Map();
     for (const member of members.values()) {

@@ -174,7 +174,7 @@
       desc.append(make("strong",unit.name+" · "+unit.slots.length));
       for (const slot of unit.slots) if (members.has(slot.member)) desc.append(iconImage("member",members.get(slot.member)));
       const load = button(t("불러오기","読込","Load"),()=>{
-        if (!unit.slots.every(s=>members.has(s.member) && costumes.has(s.costume))) {
+        if (!unit.slots.every(s=>members.has(s.member) && eligibleMember(members.get(s.member)) && costumes.has(s.costume))) {
           notice.textContent=t("누락된 의상 또는 멤버","データ不足","Missing member or outfit"); return;
         }
         renderLineup(draft.map((s,j)=>unit.slots[j] || s));dialog.close();
