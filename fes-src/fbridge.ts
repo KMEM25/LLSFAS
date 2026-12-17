@@ -153,7 +153,7 @@ export function bridge(rig,model,controls){
         to.quaternion.copy(parent.multiply(rotation)).normalize();
       }
 
-      solveLegs();
+      solveLegs(time);
       const blink=Math.max(0,1-Math.abs((time%3.87)-2.1)/.09);
       channels.forEach((list,i)=>{for(const [weights,j] of list)if(weights)weights[j]=i===6?blink:mouth[i]});
     };
@@ -172,6 +172,50 @@ export function bridge(rig,model,controls){
       }else pos.copy(a);
     };
     return update;
+}
+// LiveMic is attached to the left wrist. Build the curl in the hand's
+// bind space because the two exporters use different local finger axes.
+export function prepareHands(rig,sub){
+  const bones=new Map();
+  const model=sub?.model || rig.model;
+  model.updateWorldMatrix(true,true);
+  model.traverse(n=>{
+    const key=(n.userData.originalName||n.name).replace(/__\d+$/,"");
+    if(!n.isMesh)bones.set(key.replace(/^.*_LHand/,"LeftHand").replace(/_0([123])$/,"$1"),n);
+  });
+  const hand=bones.get("LeftHand"),get=(finger,i)=>bones.get("LeftHand"+finger+i);
+  if(!hand||!get("Index",1)||!get("Pinky",1))return;
+  const vec=n=>n.getWorldPosition(new T.Vector3());
+  const across=vec(get("Index",1)).sub(vec(get("Pinky",1))).normalize();
+  const forward=vec(get("Middle",1)||get("Index",1)).sub(vec(hand)).normalize();
+  const palm=forward.clone().cross(across).normalize();
+  const curl=forward.clone().cross(palm).normalize();
+  const entries=[];
+  for(const finger of ["Index","Middle","Ring","Pinky","Thumb"]){
+    const thumb=finger==="Thumb";
+    const angles=thumb?[.42,.48,.36]:[finger==="Index"?.91:1.05,1.35,.88];
+    for(let i=1;i<=3;i++){
+      const n=get(finger,i);
+      if(!n)continue;
+      const axis=(thumb?across.clone().cross(palm):curl.clone()).normalize()
+        .applyQuaternion(n.getWorldQuaternion(new T.Quaternion()).invert());
+      const pose=n.quaternion.clone().multiply(new T.Quaternion().setFromAxisAngle(axis,angles[i-1]));
+      entries.push({n,pose,original:n.quaternion.clone()});
+    }
+  }
+  let closed=false;
+  rig.release=()=>{
+    if(closed)for(const e of entries)e.n.quaternion.copy(e.original);
+    closed=false;
+  };
+  rig.grip=()=>{
+    if(closed)return;
+    for(const e of entries){
+      e.original.copy(e.n.quaternion);
+      e.n.quaternion.copy(e.pose);
+    }
+    closed=true;
+  };
 }
 export function autoCamera(stage,t){
  const pts=[...stage.members.values()].filter(m=>m.present&&m.drawn).map(m=>m.hips);

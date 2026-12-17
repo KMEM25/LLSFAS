@@ -310,7 +310,7 @@ body:has(#song-view:not([hidden]) #lineup-panel:not([hidden])) {
  #rotate-tip {display:block;color:#35548b;font-weight:700}
 }
 @media(orientation:landscape) and (max-height:600px){
- body:has(#song-view:not([hidden])) header,#song-view .heading-cover,#song-view #artist {display:none}
+ body:has(#song-view:not([hidden])) header :is(.brand,#preview-controls,#background-progress),#song-view .heading-cover,#song-view #artist {display:none}
  #song-view .breadcrumbs {position:absolute;top:3px;left:max(8px,env(safe-area-inset-left));margin:0;gap:4px}
  #song-view .song-heading {margin:0 0 0 32%;height:42px}
  #song-view .song-heading h1 {font-size:16px;white-space:nowrap;overflow:hidden;max-width:60vw;text-overflow:ellipsis}
@@ -441,3 +441,12 @@ body:has(#library:not([hidden])) .studio {flex:1;min-height:0;padding-block:0}
 #team-content .member-grid {grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
 #team-content .member-grid button[aria-pressed=true] {box-shadow:inset 0 0 0 2px #658aff}
 @media(max-height:540px){.member-actions {top:38px}.lineup-head button{padding:4px 6px;font-size:12px}}
+
+.language-choice {display:inline-flex;flex:none;align-items:center}
+#language {display:block;min-width:86px;background:white;color:#393953;border-color:#aea8c8;cursor:pointer}
+@media(orientation:landscape) and (max-height:600px){
+ body:has(#song-view:not([hidden])) header {position:absolute;right:max(8px,env(safe-area-inset-right));top:3px;z-index:3;background:none;border:0}
+ body:has(#song-view:not([hidden])) .top {width:auto;min-height:0;padding:0}
+ #song-view .song-heading h1 {max-width:calc(66vw - 100px)}
+ #language {min-height:32px;font-size:12px}
+}

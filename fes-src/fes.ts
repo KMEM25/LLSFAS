@@ -1,6 +1,7 @@
+import * as T from '@reader/node_modules/three/build/three.module.js';
 import {LiveStage} from '@reader/src/live/LiveStage.ts';
 import {ChunkStore} from '@reader/src/live/motion.ts';
-import {bridge,autoCamera} from './fbridge';
+import {bridge,autoCamera,prepareHands} from './fbridge';
 export function create(container,root,item) {
  let stage,store,start,time=0,visible=false,playing=false,frame,observer,serial=0;
  const base=root+'/'+item.date;
@@ -69,6 +70,14 @@ export function create(container,root,item) {
          }
        }
        const sub=substitutes.get(cid);
+       prepareHands(rig,sub);
+       if(!sub){
+         const pairs=new Map();
+         for(const [k,i] of Object.entries(rig.solver.av.bones)){
+           const to=rig.nodes[i];if(to)pairs.set(k,{from:to,to});
+         }
+         rig.fabric=window.HasunosoraRig.lowerBody(T,rig.model,pairs);
+       }
        if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls)}catch(e){rigError=e;throw e}}
      };
      stage.setCast(cast);

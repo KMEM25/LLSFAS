@@ -249,7 +249,34 @@
     });
     const center=drivers[0].pivot.clone().lerp(drivers[1].pivot,.5);
     const down=drivers[0].rest.clone().add(drivers[1].rest).normalize();
-    const panels=[];
+    const panels=[],hair=[];
+    const head=pairs.get("Head")?.to;
+    const lastQ=new T.Quaternion(),relative=new T.Quaternion(),worldQ=new T.Quaternion();
+    const swing=V(),axis=V(),turn=new T.Quaternion();
+    let lastTime;
+    model.traverse(n=>{
+      if(head && /_SP_.*Hair.*_01$/i.test(n.name) && !/Hair.*_\d+_\d+_01$/i.test(n.name)){
+        const local=n.getWorldQuaternion(new T.Quaternion()).invert().multiply(head.getWorldQuaternion(new T.Quaternion()));
+        hair.push({n,local,rest:n.quaternion.clone()});
+      }
+    });
+    function sway(t){
+      if(!hair.length || !Number.isFinite(t))return;
+      head.getWorldQuaternion(worldQ);
+      const dt=t-lastTime;
+      if(!(dt>=0 && dt<.15))swing.setScalar(0);
+      else if(dt>0){
+        relative.copy(worldQ).invert().multiply(lastQ);
+        const decay=Math.exp(-dt*11);
+        swing.multiplyScalar(decay).addScaledVector(axis.set(relative.x,relative.y,relative.z),relative.w<0?-.78:.78).clampLength(0,.15);
+      }
+      lastTime=t;lastQ.copy(worldQ);
+      const angle=swing.length();
+      for(const h of hair){
+        axis.copy(swing).normalize().applyQuaternion(h.local);
+        h.n.quaternion.copy(h.rest).multiply(turn.setFromAxisAngle(axis,angle));
+      }
+    }
     model.traverse(mesh=>{
       if(!mesh.isSkinnedMesh)return;
       const named=/skirt/i.test(mesh.name+" "+mesh.parent.name);
@@ -277,16 +304,30 @@
     const v=V(),delta=V(),offset=V(),tmp=V();
     const toes=legs.map(l=>l[3]||l[2]);
     const lowest=key=>Math.min(...toes.map(pair=>pair[key].getWorldPosition(tmp).y));
-    return ()=>{
+    const capsules=drivers.flatMap(d=>[
+      {a:d.pivot,b:V(),node:d.knee.to,dir:V(),radius:.078},
+      {a:V(),b:V(),node:d.foot.to,dir:V(),radius:.057}
+    ]);
+    return time=>{
+      sway(time);
+      if(toes[0].from!==toes[0].to){
       const lift=T.MathUtils.clamp(lowest("from")-lowest("to"),-.085,.085);
       hip.getWorldPosition(v);v.y+=lift;
       hip.position.copy(hip.parent.worldToLocal(v));
+      }
       if(!panels.length)return;
       hip.updateWorldMatrix(true,false);
       inverse.copy(hip.matrixWorld).invert();
       for(const d of drivers){
         point(d.knee.to,d.move).sub(d.pivot).sub(d.rest);
         point(d.foot.to,d.shin).sub(d.pivot).sub(d.ankle).sub(d.move);
+      }
+      for(let j=0;j<capsules.length;j++){
+        const cap=capsules[j];
+        if(j%2)cap.a.copy(capsules[j-1].b);
+        point(cap.node,cap.b);
+        cap.dir.subVectors(cap.b,cap.a);
+        cap.inv=1/Math.max(1e-6,cap.dir.lengthSq());
       }
       for(const {attr,verts,back} of panels){
         for(const {i,p,radial,w,thigh,shin} of verts){
@@ -306,7 +347,19 @@
           // Allow the fabric to slide over a raised knee without lifting the entire hem.
           const rise=offset.dot(down);
           if(rise<0)offset.addScaledVector(down,-.55*rise);
-          v.copy(p).addScaledVector(offset,total>0?w*.85*maximum/total:0).applyMatrix4(back);
+          v.copy(p).addScaledVector(offset,total>0?w*.85*maximum/total:0);
+          // Project the moving panel outside the thigh and shin capsules.
+          for(const cap of capsules){
+            tmp.subVectors(v,cap.a);
+            const along=T.MathUtils.clamp(tmp.dot(cap.dir)*cap.inv,0,1);
+            tmp.addScaledVector(cap.dir,-along);
+            const r2=tmp.lengthSq();
+            if(r2>=cap.radius*cap.radius)continue;
+            const normal=tmp.dot(radial);
+            const reach=Math.sqrt(cap.radius*cap.radius-r2+normal*normal);
+            v.addScaledVector(radial,w*Math.min(.075,reach-normal));
+          }
+          v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
         }
         attr.needsUpdate=true;
@@ -393,7 +446,7 @@
         to.parent.getWorldQuaternion(parent).invert();
         to.quaternion.copy(parent.multiply(rotation)).normalize();
       }
-      solveLegs();
+      solveLegs(time);
       sampleFace?.(time);
     } };
   }
