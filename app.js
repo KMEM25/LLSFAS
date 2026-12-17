@@ -101,6 +101,93 @@ async function packedData(path, signal) {
   return JSON.parse(match[1] === "song" ? JSON.stringify(pack.info) : pack.project, resolveAsset);
 }
 const fesSongs = new Map(fesCatalog.songs.map(v=>[v.id,v]));
+// A library entry points at the latest performance. Each size keeps its own
+// playback, warm-up and storage identity, including any costume changes.
+const versionsBySong = new Map();
+const versionDrafts = new Map();
+function registerVersions(main, others) {
+  const options = [main,...others].sort((a,b)=>a.slots-b.slots);
+  for (const entry of options) versionsBySong.set(entry.id,options);
+}
+function mergePerformances() {
+  for (const main of fesCatalog.songs) {
+    const options = fesCatalog.versions.filter(v=>v.key.startsWith(main.key+"-")).map(v=>{
+      const slots=v.default.length;
+      const date=v.date.slice(4,12).replace(/(....)(..)(..)/,"$1.$2.$3");
+      const item={...main, changes:undefined,...v, slots, center:Array(slots).fill(false),
+        artist:main.artist.split(" · ")[0]+" · "+date,
+        singers:v.default.map(s=>s.member),
+        songCostumes:Object.fromEntries(v.default.map(s=>[s.member,s.costume]))};
+      fesSongs.set(item.id,item);
+      return item;
+    });
+    if(options.length) registerVersions(main,options);
+  }
+  const native=new Map(catalog.songs.map(s=>[s.id,s]));
+  const hidden=new Set();
+  // 9999 only has the lowest stage of the regular nine-member 10001.
+  if(native.has(10001)) hidden.add(9999);
+  for(const [latest,older] of [[12096,12060],[12034,12001]]) {
+    if(!native.has(latest)||!native.has(older))continue;
+    registerVersions(native.get(latest),[native.get(older)]);
+    hidden.add(older);
+  }
+  catalog.songs=catalog.songs.filter(s=>!hidden.has(s.id)).concat(fesCatalog.songs);
+}
+function libraryTitle(item) {
+  const options=versionsBySong.get(item.id);
+  return localTitle(options?.[0]||item);
+}
+function castLabel(item) {
+  const options=versionsBySong.get(item.id);
+  return item.slots && tr("멤버 {n}인",{n:options?options.map(v=>v.slots).join(" / "):item.slots});
+}
+function renderCastSize() {
+  const box=$("cast-size"), options=versionsBySong.get(song.id);
+  box.hidden=!options;
+  box.replaceChildren();
+  if(!options)return;
+  const label=document.createElement("strong");
+  label.textContent=({ko:"편성 인원",ja:"編成人数",en:"Performers"})[language];
+  box.setAttribute("aria-label",label.textContent);
+  box.append(label);
+  for(const entry of options) {
+    const button=document.createElement("button");
+    button.type="button";
+    button.dataset.count=entry.slots;
+    button.textContent=entry.slots+({ko:"인",ja:"人",en:""})[language];
+    button.setAttribute("aria-pressed",String(entry.id===song.id));
+    button.onclick=()=>switchPerformance(entry);
+    box.append(button);
+  }
+}
+async function switchPerformance(entry) {
+  if(busy||entry.id===song.id)return;
+  const box=$("cast-size");
+  box.setAttribute("aria-busy","true");
+  const panel=$("lineup-panel");
+  panel.inert=true;
+  const request=new AbortController();
+  songRequest=request;
+  try {
+    const next=await api("/api/song/"+entry.id,{signal:request.signal});
+    if(request.signal.aborted||panel.hidden)return;
+    versionDrafts.set(song.id,selectedLineup());
+    clearPlayback();
+    song=next;
+    updateSongHeading();
+    setCover($("song-cover"),song.id);
+    $("feedback").textContent="";
+    renderLineup(versionDrafts.get(song.id)||storedLineup());
+  } catch(error) {
+    if(!request.signal.aborted)feedback(error.message,true);
+  } finally {
+    panel.inert=false;
+    box.removeAttribute("aria-busy");
+    if(songRequest===request)songRequest=undefined;
+    if(!panel.hidden)box.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  }
+}
 function fesRoot(item) {return dataUrl("/api/fes/"+(item.key==="882"?"v1":"v2"));}
 function fesAudio(item) {return fesRoot(item)+"/"+(item.key==="882"?"song":item.key)+".m4a";}
 async function api(path, options) {
@@ -579,8 +666,8 @@ function preview(item) {
   previewSong = item;
   $("song-preview").hidden = !item;
   if (!item) return;
-  $("preview-title").textContent = localTitle(item);
-  $("preview-artist").textContent = [artistLabel(item), tr(songKinds[item.kind]), item.slots && tr("멤버 {n}인", {n: item.slots})]
+  $("preview-title").textContent = libraryTitle(item);
+  $("preview-artist").textContent = [artistLabel(item), tr(songKinds[item.kind]), castLabel(item)]
     .filter(Boolean).join(" · ");
   setCover($("preview-cover"), item.id);
   const stage = $("preview-stage");
@@ -599,7 +686,8 @@ function renderSongs() {
   const songs = catalog.songs.filter((item) => (!groups.size || groups.has(item.group))
     && (!kinds.size || kinds.has(item.kind))
     && (!singers.size || item.singers.some((member) => singers.has(member)))
-    && [...Object.values(item.titles || {}), item.title, item.artist, artistLabel(item)].join(" ").toLocaleLowerCase().includes(query));
+    && (versionsBySong.get(item.id)||[item]).some(v=>
+      [...Object.values(v.titles || {}),v.title,v.artist,artistLabel(v)].join(" ").toLocaleLowerCase().includes(query)));
   const sortTitles = new Intl.Collator(language, { sensitivity: "base", numeric: true });
   songs.sort((a, b) => (titleOrder ? 0 : a.group - b.group)
     || sortTitles.compare(localTitle(a), localTitle(b)) || a.id - b.id);
@@ -628,9 +716,9 @@ function renderSongs() {
     const meta = document.createElement("span");
     meta.className = "song-meta";
     const title = document.createElement("strong");
-    title.textContent = localTitle(item);
+    title.textContent = libraryTitle(item);
     const artist = document.createElement("span");
-    artist.textContent = [artistLabel(item), item.slots && tr("멤버 {n}인", {n: item.slots})].filter(Boolean).join(" · ");
+    artist.textContent = [artistLabel(item), castLabel(item)].filter(Boolean).join(" · ");
     meta.append(title, artist);
     card.append(cover, meta);
     card.addEventListener("click", () => {
@@ -699,6 +787,7 @@ async function selectSong(item) {
   }
   if (!info || request.signal.aborted || previewSong?.id !== item.id) return;
   clearPlayback();
+  versionDrafts.clear();
   song = info;
   updateSongHeading();
   setCover($("song-cover"), item.id);
@@ -711,6 +800,7 @@ async function selectSong(item) {
 
 function updateSongHeading() {
   if (!song) return;
+  renderCastSize();
   $("title").textContent = localTitle(song);
   $("artist").textContent = `${artistLabel(song)} · ${tr("멤버 {n}인", {n: song.default.length})}`;
 }
@@ -1148,7 +1238,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=2");
+      const fes = await import("./engine/fes.js?v=3");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {
@@ -1254,10 +1344,11 @@ $("picker").addEventListener("close", () => {
   picker = null;
 });
 $("back-library").addEventListener("click", () => {
+  songRequest?.abort();
   clearPlayback();
   showStep("library");
   if (previewSong) playSongPreview(previewSong);
-  ($("songs").querySelector(`[data-song="${song.id}"]`) || $("library-title")).focus();
+  ($("songs").querySelector(`[data-song="${previewSong?.id ?? song.id}"]`) || $("library-title")).focus();
 });
 $("back-lineup").addEventListener("click", () => {
   clearPlayback(true);
@@ -1385,7 +1476,7 @@ async function start() {
   $("library-status").textContent = tr("곡 목록을 불러오는 중…");
   try {
     catalog = await api("/api/catalog");
-    catalog.songs.push(...fesSongs.values());
+    mergePerformances();
     const query = new URLSearchParams(location.search).get("song");
     const match = fesCatalog.songs.find(v=>v.title===query||v.key===query);
     if(match) $("search").value=match.title;

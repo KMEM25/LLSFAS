@@ -35,6 +35,8 @@ export function create(container,root,item) {
        m.costumes=[{...recorded,costume:'3d_costume_'+(first-3000000000)}];
        if(project.performers[j].costume===first)m.costumes.push({...recorded,from:change[0]});
      });
+     // Some early exports flag a switcher track without shipping camera.json.
+     index.camera = Boolean(index.camera && item.cam);
      index.dmx=item.dmx;
      start=index.timelines[0].start;
      store=new ChunkStore(base,index);store.prefetch(start);

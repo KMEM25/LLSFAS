@@ -342,3 +342,10 @@ body:has(#song-view:not([hidden]) #lineup-panel:not([hidden])) {
 #songs .song-card[data-group="4"] {--stripe:#790218;--tint:#ad324c}
 #songs .song-card[data-group="4"] .song-meta {color:white;text-shadow:0 1px 3px #540012,0 0 4px #540012}
 #songs .song-card[data-group="4"] .song-meta span {color:#fff3f5}
+
+#cast-size:not([hidden]) {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;color:#49415e;font-size:14px}
+#cast-size strong {margin-right:6px}
+#cast-size button {border:1px solid #bfbbd1;background:#fff;color:#504562;border-radius:8px;padding:6px 12px;min-width:54px;min-height:36px;font-weight:700}
+#cast-size button[aria-pressed=true] {color:white;background:#862344;border-color:#76223b;box-shadow:0 2px 4px #59052930}
+#cast-size[aria-busy=true] {opacity:.6}
+@media (max-height:500px) {#cast-size:not([hidden]) {margin:2px 0;font-size:12px} #cast-size button {min-height:30px;padding:3px 9px}}
