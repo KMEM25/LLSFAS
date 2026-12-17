@@ -1,7 +1,7 @@
 "use strict";
 
 // Use a public HTTPS asset origin here. Never include R2 credentials.
-const assetOrigin = "https://pub-aac5b28ba9d047339c52b1434f548979.r2.dev";
+const assetOrigin = "https://llsfas-media.kanamafumizuena25.workers.dev";
 const staticLibrary = Boolean(assetOrigin);
 const dataOrigin = staticLibrary ? new URL(assetOrigin).origin : "http://127.0.0.1:8787";
 
