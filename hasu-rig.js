@@ -342,7 +342,7 @@
   }
 
   // Work in the pelvis bind frame so turning and jumping do not pull the hem.
-  function lowerBody(T, model, pairs) {
+  function lowerBody(T, model, pairs, followHem=false) {
     const hip=pairs.get("Hips").to, V=()=>new T.Vector3();
     const legs=["Left","Right"].map(side=>["UpperLeg","LowerLeg","Foot","Toes"].map(k=>pairs.get(side+k)));
     if(legs.some(l=>!l[0]||!l[1]||!l[2])) return ()=>{};
@@ -443,7 +443,11 @@
         const weights=[T.MathUtils.smoothstep(side,-.85,.1),T.MathUtils.smoothstep(-side,-.85,.1)];
         const radius=radial.dot(p)-radial.dot(center);
         const lateral=radial.dot(left), facing=radial.dot(front);
-        verts.push({pivotZ:radial.dot(front)*.076,wrap:T.MathUtils.smoothstep(facing,-.65,.17),i,p,radial,weights,lateral,facing,depth,radius,room,a,b:(a+1)%8,f:sector-a,w,thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
+        // Flared skirts already clear part of the leg swing at rest.
+        // Store a bounded fraction of the opening angle for each pleat.
+        const flare=followHem ? T.MathUtils.smoothstep(depth,.025,.16)*
+          T.MathUtils.smoothstep(facing,-.15,.62)*Math.min(.48,Math.atan2(Math.max(0,radius-.138),depth+.16)) : 0;
+        verts.push({flare,pivotZ:radial.dot(front)*.076,wrap:T.MathUtils.smoothstep(facing,-.65,.17),i,p,radial,weights,lateral,facing,depth,radius,room,a,b:(a+1)%8,f:sector-a,w,thigh:Math.min(1,ratio),shin:T.MathUtils.clamp(ratio-1,0,1)});
       }
       if(!verts.length)return;
       const attr=position.clone();
@@ -577,8 +581,11 @@
           }
           if(mix && verts[index].wrap){
             const dy=Math.min(depth,length+.015)+.16,dz=tmp.subVectors(p,center).dot(front)-verts[index].pivotZ;
-            tmp.copy(p).addScaledVector(down,dy*(cos-1)-dz*sin)
-              .addScaledVector(front,dy*sin+dz*(cos-1));
+            const relief=verts[index].flare*Math.min(1,angle);
+            // Rotate the edge back toward the knee without lengthening it.
+            const c=relief?Math.cos(angle-relief):cos,s=relief?Math.sin(angle-relief):sin;
+            tmp.copy(p).addScaledVector(down,dy*(c-1)-dz*s)
+              .addScaledVector(front,dy*s+dz*(c-1));
             // Let the distal edge bend back toward the knee while keeping
             // clearance at the hip crease.
             // Keep the upper side seam above the thigh on a deep kneel.
@@ -748,7 +755,7 @@
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     const fingers=fingerMotion(T,byName);
     const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
-    const solveLegs=lowerBody(T,model,byName);
+    const solveLegs=lowerBody(T,model,byName,true);
     const sampleFace = faceRig(model, face, events || [], slot);
     setLighting.addOutlines();
 

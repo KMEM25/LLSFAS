@@ -1293,11 +1293,15 @@
         for (const info of spec.dance.clips) {
           const clip = source.animations.find(item => item.name === info.name);
           if (!clip) continue;
-          for (const track of clip.tracks) {
+          // A missing prop socket can bind to the scene root in Three r128,
+          // rotating the whole performer. Transfer only mapped bone transforms.
+          clip.tracks = clip.tracks.filter(track => {
             const dot = track.name.lastIndexOf(".");
             const target = names.get(track.name.slice(0, dot));
-            if (target) track.name = target + track.name.slice(dot);
-          }
+            if (!target) return !/\.(position|quaternion|scale)$/.test(track.name);
+            track.name = target + track.name.slice(dot);
+            return true;
+          });
           gltf.animations.push(clip);
         }
       } finally {
@@ -1568,6 +1572,7 @@
           // The hidden donor provides motion only. The visible rig solves its own hair and cloth.
           record.physics = entry.spec.hasu ? null : global.MVStudioPhysics?.create(record.root, entry.spec.rig?.physics,
             entry.spec.motion?.physics ?? project?.motionPhysics);
+          if (!entry.spec.hasu && entry.group === actors) record.kneeGuard=kneeClearance(record.root);
           record.constraints = global.ViewerConstraints?.create(record.root, entry.spec.rig?.constraints);
           record.memberShadow = await global.MVStudioMemberShadow?.apply(T, record.root, gltf.parser, memberShadows);
           if (!active()) return null;
@@ -2387,8 +2392,60 @@
       }
     }
 
+    // Native SIFAS rigs use +X up and +Z forward in pelvis space.
+    // Apply only the missing front clearance, without feeding it back
+    // into the next simulation step or changing any bone lengths.
+    function kneeClearance(root) {
+      const bones = new Map();
+      root.traverse(n => { if (n.isBone) bones.set(n.userData.originalName || n.name.replace(/__\d+$/, ""), n); });
+      const hip = bones.get("Hips");
+      if (!hip) return;
+      const legs = ["Left","Right"].map(side => ({
+        top:bones.get(side+"UpLeg"), knee:bones.get(side+"Leg"), bend:0
+      }));
+      if (legs.some(l => !l.top || !l.knee || l.top.parent !== hip)) return;
+      const panels = [];
+      for (const [name, node] of bones) {
+        const m = /^(Left|Right)?Skirt([ABC])_Root_Dyna$/.exec(name);
+        if (!m || node.parent !== hip) continue;
+        const joint = bones.get(name.replace("_Root","1"));
+        if (!joint || joint.parent !== node) continue;
+        panels.push({node,joint,leg:m[1]==="Left"?0:m[1]==="Right"?1:-1,
+          weight:m[2] === "C" ? .34 : m[2] === "B" ? .94 : 1,rest:new T.Quaternion(),active:false});
+      }
+      if (!panels.length) return;
+      const v = new T.Vector3(), upAxis = new T.Vector3(0,1,0), turn = new T.Quaternion();
+      return {
+        restore(){
+          for (const p of panels) if (p.active) {
+            p.node.quaternion.copy(p.rest);
+            p.active=false;
+          }
+        },
+        apply(){
+          for (const l of legs) {
+            v.copy(l.knee.position).applyQuaternion(l.top.quaternion);
+            l.bend=Math.atan2(Math.max(0,v.z),Math.max(.015,-v.x));
+          }
+          const peak=Math.max(legs[0].bend,legs[1].bend);
+          if (peak<.52) return;
+          for (const p of panels) {
+            const bend=p.leg<0?peak:Math.max(legs[p.leg].bend,peak*.58);
+            v.set(1,0,0).applyQuaternion(p.joint.quaternion).applyQuaternion(p.node.quaternion);
+            const current=Math.atan2(v.z,-v.x);
+            const need=Math.min(1.46,bend-.17)*p.weight-current;
+            if (need<=0) continue;
+            p.rest.copy(p.node.quaternion);
+            p.active=true;
+            const delta=Math.min(1.35,need)*T.MathUtils.smoothstep(peak,.52,1.1);
+            p.node.quaternion.premultiply(turn.setFromAxisAngle(upAxis,delta));
+          }
+        }
+      };
+    }
     function playbackFrame(time, frameTimestamp, deferDraw = false) {
       if (disposed) return;
+      for (const r of records) r.kneeGuard?.restore();
       // A continuing playback frame follows the frame evaluated before it.
       const continuing = Number.isFinite(frameTimestamp) && Number.isFinite(time) && time > currentTime + 1e-9;
       captureFocusLag(continuing);
@@ -2555,6 +2612,7 @@
         // Sample contact after retargeting and foot-height correction.
         record.memberShadow?.update(defaultMemberShadows, advancingShadow, shadowParameters, memberShadowPrefabs, record.hasuRig.feet);
       }
+      for (const r of records) r.kneeGuard?.apply();
       advanceFocus();
       followFreeView();
       if (viewportDirty || renderHeight !== settings.rendering_resolution) resize();
