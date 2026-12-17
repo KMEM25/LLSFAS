@@ -70,7 +70,46 @@ function feedback(message, error = false) {
   status.classList.toggle("error", error);
 }
 
+// Immutable, hash-addressed bundles use the browser disk cache. Only a
+// small working set of decoded images and one project stay in JS memory.
+const bundleIndex = "76c7504e6de1ec210f6336f968913a89.bin";
+let packs, lastSongPack;
+const pendingPacks = new Map(), imagePacks = new Map();
+function unpack(file) {
+  if (!pendingPacks.has(file)) {
+    const task = fetch(dataUrl("/api/packs/" + file), {cache:"force-cache"})
+      .then(response => {
+        if (response.status !== 200 || !response.body) throw Error("Bundle unavailable");
+        return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();
+      }).finally(() => pendingPacks.delete(file));
+    pendingPacks.set(file,task);
+  }
+  return pendingPacks.get(file);
+}
+async function packedData(path, signal) {
+  if (!staticLibrary || !window.DecompressionStream) return;
+  if (path === "/api/catalog") {
+    const bundle = await unpack(bundleIndex);
+    packs = bundle.idx;
+    return JSON.parse(JSON.stringify(bundle.catalog),resolveAsset);
+  }
+  const match = path.match(/^[/]api[/](song|project)[/](\d+)(?:[.]json)?$/);
+  if (!match || !packs?.songs[match[2]]) return;
+  const file = packs.songs[match[2]];
+  const pack = lastSongPack?.file === file ? lastSongPack : await unpack(file);
+  if (signal?.aborted) throw signal.reason;
+  pack.file = file;
+  lastSongPack = pack;
+  return JSON.parse(match[1] === "song" ? JSON.stringify(pack.info) : pack.project, resolveAsset);
+}
 async function api(path, options) {
+  try {
+    const value = await packedData(path,options?.signal);
+    if (value) return value;
+  } catch (e) {
+    if (options?.signal?.aborted) throw e;
+    // Keep the original individual endpoints usable on older browsers.
+  }
   const response = await fetch(dataUrl(path), options);
   if (!response.ok && staticLibrary) throw new Error(tr("스쿠스타 데이터를 불러오지 못했습니다.") + " HTTP " + response.status);
   const result = JSON.parse(await response.text(), resolveAsset);
@@ -409,7 +448,7 @@ function nearbyImages(root, margin) {
   return new IntersectionObserver((entries, observer) => {
     for (const {target, isIntersecting} of entries) {
       if (!isIntersecting || !target.isConnected || !target.dataset.pendingSrc) continue;
-      target.src = target.dataset.pendingSrc;
+      showImage(target,target.dataset.pendingSrc);
       delete target.dataset.pendingSrc;
       observer.unobserve(target);
     }
@@ -417,8 +456,28 @@ function nearbyImages(root, margin) {
 }
 const jackets = nearbyImages($("songs").parentElement, "95px 0px");
 const pickerIcons = nearbyImages($("picker-items"), "100px 0px");
-function imageSource(image, src, observer) {
-  if (!observer) { image.src = src; return; }
+const artwork = new WeakMap();
+async function showImage(image, src) {
+  const token = artwork.get(image);
+  const {kind,id} = token;
+  const direct = kind === "member" ? packs?.members[id] :
+    kind === "costume" ? lastSongPack?.defaults[id] : null;
+  if (direct) { image.src = direct; return; }
+  const file = packs?.[kind === "cover" ? "covers" : "costumes"]?.[id];
+  if (!file || kind === "member") { image.src = src; return; }
+  try {
+    const images = imagePacks.get(file) || await unpack(file);
+    imagePacks.delete(file);
+    imagePacks.set(file,images);
+    if (imagePacks.size > 10) imagePacks.delete(imagePacks.keys().next().value);
+    if (artwork.get(image) === token) image.src = images[id] || src;
+  } catch {
+    if (artwork.get(image) === token) image.src = src;
+  }
+}
+function imageSource(image, src, observer, kind, id) {
+  artwork.set(image,{kind,id});
+  if (!observer) { showImage(image,src); return; }
   image.dataset.pendingSrc = src;
   observer.observe(image);
 }
@@ -426,7 +485,7 @@ function imageSource(image, src, observer) {
 function setCover(image, id, observer) {
   image.hidden = false;
   image.onerror = () => { image.hidden = true; };
-  imageSource(image, dataUrl("/api/cover/" + id), observer);
+  imageSource(image, dataUrl("/api/cover/" + id), observer,"cover",id);
 }
 
 function stopSongPreview() {
@@ -661,7 +720,7 @@ function iconImage(kind, item, observer) {
     }
     image.hidden = true;
   };
-  imageSource(image, dataUrl(item.icon || `/api/icon/${kind}/${item.id}${kind === "member" ? "?v=2" : ""}`), observer);
+  imageSource(image, dataUrl(item.icon || `/api/icon/${kind}/${item.id}${kind === "member" ? "?v=2" : ""}`), observer,kind,item.id);
   frame.append(fallback, image);
   return frame;
 }
