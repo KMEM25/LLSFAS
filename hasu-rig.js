@@ -54,7 +54,7 @@
 
   const vowels = ["lip_close", "lip_a", "lip_i", "lip_u", "lip_e", "lip_o"];
   const eyeCues = {
-    Close: [1, 1, 0], Closish: [.55, .55, 0], Close_Smile: [1, 1, 1],
+    Close: [1, 1, 0], Closish: [1, 1, 0], Close_Smile: [1, 1, 1],
     Tightly: [1, 1, 0], WinkL: [1, 0, 0], WinkR: [0, 1, 0],
     Open: [0, 0, 0], WideOpen: [0, 0, 0],
   };
@@ -69,7 +69,11 @@
       hash = Math.imul(hash ^ (hash >>> 16), 0xc2b2ae35);
       const offset = ((hash ^ (hash >>> 16)) >>> 0) / 4294967296 * 3.7;
       const elapsed = time - index * interval - offset;
-      if (elapsed >= 0 && elapsed < .2) return 1 - Math.abs(elapsed - .1) / .1;
+      if (elapsed >= 0 && elapsed < .2) {
+        // Hold full closure for several frames even on a 30 Hz display.
+        const t=Math.min(1,elapsed/.065,(.2-elapsed)/.095);
+        return t*t*(3-2*t);
+      }
     }
     return 0;
   }
@@ -173,8 +177,14 @@
           if(weight>moodWeight){mood=source.mood;moodWeight=weight;}
         } else if (source.eye) {
           const [l, r, smileEye] = source.eye;
-          left = Math.max(left, l * weight);
-          right = Math.max(right, r * weight);
+          // Separate the cue strength from its easing envelope. Weak accents
+          // should not pin the lid halfway or inhibit a natural blink.
+          const gain=event.weight ?? 1;
+          if (gain<.45) continue;
+          const t=Math.min(1,Math.max(0,(weight/gain-.15)/.54));
+          const closure=t*t*(3-2*t);
+          left = Math.max(left, l * closure);
+          right = Math.max(right, r * closure);
           laughWeight = Math.max(laughWeight, smileEye * weight);
         } else if (source.expression) {
           if (source.expression === 7) smileWeight = Math.max(smileWeight, weight);
@@ -342,6 +352,45 @@
   }
 
   // Work in the pelvis bind frame so turning and jumping do not pull the hem.
+  // Fit the front of the garment once in pelvis space. For each depth
+  // the tangent from the hip to the thigh capsule gives the first contact.
+  function skirtFit(T, model, pelvis, center, down, front) {
+    model.updateWorldMatrix(true,true);
+    const inv=pelvis.matrixWorld.clone().invert(), bind=new T.Matrix4();
+    const p=new T.Vector3(), side=down.clone().cross(front).normalize();
+    const bands=Array.from({length:12},()=>[]);
+    model.traverse(mesh=>{
+      if(!mesh.isSkinnedMesh)return;
+      const skirt=/skirt/i.test(mesh.name);
+      const mask=mesh.skeleton.bones.map(b=>/skirt/i.test(b.name));
+      if(!skirt&&!mask.some(Boolean))return;
+      const {position,skinIndex,skinWeight}=mesh.geometry.attributes;
+      bind.multiplyMatrices(inv,mesh.matrixWorld);
+      for(let i=0;i<position.count;i++){
+        if(!skirt){
+          let weight=0;
+          for(let j=0;j<4;j++)if(mask[skinIndex.array[4*i+j]])weight+=skinWeight.array[4*i+j];
+          if(weight<.45)continue;
+        }
+        p.fromBufferAttribute(position,i).applyMatrix4(bind).sub(center);
+        const depth=p.dot(down), z=p.dot(front), x=Math.abs(p.dot(side));
+        if(depth<.075 || depth>=.375 || x<.032 || x>.125 || z<.045)continue;
+        bands[Math.floor((depth-.075)*40)].push(z);
+      }
+    });
+    let gap=Infinity;
+    for(let i=0;i<bands.length;i++){
+      const band=bands[i];
+      if(band.length<3)continue;
+      band.sort((a,b)=>a-b);
+      const z=band[Math.floor(band.length*.35)], depth=.0875+.025*i;
+      const radius=.083-.018*T.MathUtils.smoothstep(depth,.115,.35);
+      const tangent=Math.atan2(z,depth)-Math.asin(Math.min(1,radius/Math.hypot(z,depth)));
+      gap=Math.min(gap,tangent);
+    }
+    return Number.isFinite(gap)?T.MathUtils.clamp(gap,.08,.64):.16;
+  }
+
   function lowerBody(T, model, pairs, followHem=false) {
     const hip=pairs.get("Hips").to, V=()=>new T.Vector3();
     const legs=["Left","Right"].map(side=>["UpperLeg","LowerLeg","Foot","Toes"].map(k=>pairs.get(side+k)));
@@ -362,6 +411,7 @@
     const left=drivers[0].pivot.clone().sub(center);
     left.addScaledVector(up,-left.dot(up)).normalize();
     const front=left.clone().cross(up).normalize();
+    const clearance=skirtFit(T,model,hip,center,down,front);
     const length=drivers[0].rest.length();
     const sectors=Array.from({length:8},(_,i)=>{
       const out=front.clone().multiplyScalar(Math.cos(i*Math.PI/4)).addScaledVector(left,Math.sin(i*Math.PI/4));
@@ -535,9 +585,12 @@
       const drape=(1-T.MathUtils.smoothstep(elevation,.58,1.04))*
         T.MathUtils.smoothstep(gravity.dot(front),.06,.36);
 
-      const mix=T.MathUtils.smoothstep(bend,.48,1.15);
+      const contact=T.MathUtils.smoothstep(bend-clearance,0,.18);
+      const mix=contact*T.MathUtils.smoothstep(bend,.35,.95);
       const doubleBend=T.MathUtils.smoothstep(Math.min(capsules[0].forward,capsules[2].forward),.17,.30);
-      const angle=Math.min(1.49,Math.max(0,bend-.06)*1.18)-.21*doubleBend;
+      // Native SIFAS skirts on Fes rigs pivot higher than Hasu garments.
+      const angle=followHem ? Math.max(0,bend*.76-.08-clearance*.52-.07*doubleBend)
+        : Math.max(0,Math.min(1.40,(bend-.06)*1.09)-.21*doubleBend);
       // On a one-legged kick keep the opposite side down unless the knee
       // crosses the centre line. The front centre stays clear of either leg.
       const leftLift=capsules[0],rightLift=capsules[2];
@@ -545,6 +598,9 @@
       const bias=(1-share)*.65*(T.MathUtils.smoothstep(leftLift.bend,.48,1.15)
         -T.MathUtils.smoothstep(rightLift.bend,.48,1.15));
       const cos=Math.cos(angle),sin=Math.sin(angle);
+      const nearL=T.MathUtils.smoothstep(leftLift.bend-clearance,0,.18);
+      const nearR=T.MathUtils.smoothstep(rightLift.bend-clearance,0,.18);
+      const sideWeightFor=side=>contact-(1-share)*Math.abs(side)*(contact-(side>0?nearL:nearR))*.74;
       for(const {attr,verts,back,fitted,seams} of panels){
         for(let index=0;index<verts.length;index++){
           const {i,p,radial,w,thigh,shin,a,b,f,room,weights,leftW,rightW,frontW,backW,depth}=verts[index];
@@ -601,8 +657,8 @@
             v.addScaledVector(radial,w*Math.min(.075,reach-normal));
           }
           if(mix && verts[index].wrap){
-            const dy=Math.min(depth,length+.015)+.16,dz=tmp.subVectors(p,center).dot(front)-verts[index].pivotZ;
-            const relief=verts[index].flare*Math.min(1,angle);
+            const dy=Math.min(depth,length+.015)+(followHem ? .055 : .135),dz=tmp.subVectors(p,center).dot(front)-verts[index].pivotZ;
+            const relief=followHem ? Math.max(verts[index].flare,clearance*.56)*Math.min(1,angle) : 0;
             // Rotate the edge back toward the knee without lengthening it.
             const c=relief?Math.cos(angle-relief):cos,s=relief?Math.sin(angle-relief):sin;
             tmp.copy(p).addScaledVector(down,dy*(c-1)-dz*s)
@@ -620,6 +676,12 @@
           }
           // Preserve the authored skinning when the pelvis tips over planted legs.
           if(drape)v.lerp(p,drape);
+          // Allow contact on one side without pulling the other pleats up.
+          const localLift=sideWeightFor(verts[index].lateral);
+          if(localLift<1){
+            const rise=tmp.subVectors(v,p).dot(down);
+            if(rise<0)v.addScaledVector(down,-rise*(1-localLift));
+          }
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
         }
@@ -799,5 +861,5 @@
     } };
   }
 
-  window.HasunosoraRig = { create, load, poseRotations, shareSkins, lowerBody, fingerMotion };
+  window.HasunosoraRig = { create, load, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
 })();

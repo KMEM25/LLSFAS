@@ -2520,6 +2520,8 @@
       }
       if (!panels.length) return;
       const v = new T.Vector3(), upAxis = new T.Vector3(0,1,0), turn = new T.Quaternion();
+      const center=legs[0].top.position.clone().lerp(legs[1].top.position,.5);
+      const clearance=global.HasunosoraRig.skirtFit(T,root,hip,center,new T.Vector3(-1,0,0),new T.Vector3(0,0,1));
       const sideAxis=new T.Vector3(0,0,1);
       const gravity = new T.Vector3(), inverseHip = new T.Matrix4();
       return {
@@ -2553,15 +2555,17 @@
             const current=Math.atan2(v.z,-v.x);
             const free=p.leg<0?Math.max(legs[0].free,legs[1].free):legs[p.leg].free;
             const spread=Math.max(bow,free*T.MathUtils.smoothstep(bend,.3,.8));
-            const pitch=bend-.17+.12*bow+free*(.13-.08*bow);
+            const contact=T.MathUtils.smoothstep(bend-clearance,0,.16);
+            if(!contact)continue;
+            const pitch=bend-.17+.12*bow+free*(.13-.08*bow)-Math.max(0,clearance-.13)*.55;
             const need=Math.min(1.46,pitch)*(p.weight+(1-p.weight)*.78*spread)-current;
             if (need<=0) continue;
             p.rest.copy(p.node.quaternion);
             p.active=true;
-            const delta=Math.min(1.35,need)*T.MathUtils.smoothstep(bend,.3,.78-.08*free);
+            const delta=contact*Math.min(1.35,need)*T.MathUtils.smoothstep(bend,.3,.78-.08*free);
             p.node.quaternion.premultiply(turn.setFromAxisAngle(upAxis,delta));
             if(p.leg>=0){
-              const side=(p.leg===0?1:-1)*.22*free*T.MathUtils.smoothstep(bend,.3,.75)*T.MathUtils.smoothstep(need,0,.15)*(1-.65*bow);
+              const side=(p.leg===0?1:-1)*.22*contact*free*T.MathUtils.smoothstep(bend,.3,.75)*T.MathUtils.smoothstep(need,0,.15)*(1-.65*bow);
               p.node.quaternion.premultiply(turn.setFromAxisAngle(sideAxis,side));
             }
           }

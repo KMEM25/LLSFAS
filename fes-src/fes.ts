@@ -45,6 +45,10 @@ function skirtPose(rig) {
  const canonical=new T.Quaternion(-.5,-.5,-.5,.5);
  const basis=canonical.invert().multiply(root.quaternion);
  const undo=basis.clone().invert();
+ const center=root.worldToLocal(legs[0].hip.getWorldPosition(new T.Vector3())
+   .lerp(legs[1].hip.getWorldPosition(new T.Vector3()),.5));
+ const clearance=window.HasunosoraRig.skirtFit(T,model,root,center,
+   new T.Vector3(0,-1,0).applyQuaternion(undo),new T.Vector3(0,0,1).applyQuaternion(undo));
  const panels=[];
  for(const node of root.children){
    const match=/_RC_([LR]?)Skirt(Front|Side)(\d+)/.exec(node.name) || /_RC_(F|L|R)Skirt(\d*)$/.exec(node.name);
@@ -89,7 +93,9 @@ function skirtPose(rig) {
      // step opens the side panel without lifting the whole front.
      const bend=Math.atan2(Math.max(0,dir.z),Math.max(.05,-dir.y));
      // Ease the front panel into a high kick; the hem joint adds the remaining curl.
-     l.lift=Math.min(1.44,Math.max(0,bend-.14)*(1+.22*T.MathUtils.smoothstep(bend,.68,1.33)));
+     const contact=T.MathUtils.smoothstep(bend-clearance,0,.16);
+     l.lift=contact*Math.min(1.36,Math.max(0,bend-clearance*.75-.035)
+       *(1+.14*T.MathUtils.smoothstep(bend,.68,1.33)));
      // Share lift across the front only when the raised knee crosses
      // the midline. Otherwise let the opposite pleats stay down.
      l.cross=T.MathUtils.smoothstep(dir.x*(l===legs[0]?1:-1),.03,.25);
@@ -99,7 +105,7 @@ function skirtPose(rig) {
    for(const p of panels){
      const sign=p.side==='L'?1:-1,l=legs[sign===1?0:1];
      const cross=Math.max(legs[0].cross,legs[1].cross);
-     const shared=.31+(.34+.33*cross)*T.MathUtils.smoothstep(peak,.58,1.38);
+     const shared=.20+(.32+.46*cross)*T.MathUtils.smoothstep(peak,.58,1.38);
      const lift=p.side?Math.max(l.lift,peak*shared):peak;
      const pitch=lift*(1-.57*p.outer)*(1-.18*p.lengthBias);
      if(p.hem){
