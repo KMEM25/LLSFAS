@@ -35,7 +35,7 @@ previewMute.addEventListener("click", () => {
 syncPreviewSound();
 const songKinds = { group: "그룹곡", unit: "유닛곡", solo: "솔로곡" };
 const rinaId = 209;
-const songFilters = { groups: new Set(), kinds: new Set(), singers: new Set(), titleOrder: false };
+const songFilters = { groups: new Set(), kinds: new Set(), singers: new Set(), titleOrder: false, reverse:false };
 const clock = window.MVStudioPlaybackClock.create();
 const storageKey = "sifas-mv-lineup-v2";
 let catalog, members, costumes, song, previewSong, scene, project;
@@ -554,9 +554,15 @@ function nearbyImages(root, margin) {
 const jackets = nearbyImages($("songs").parentElement, "95px 0px");
 const pickerIcons = nearbyImages($("picker-items"), "100px 0px");
 const artwork = new WeakMap();
+// These four cropped originals also occur in older icon bundles.
+const fullBodyIcons = new Set([6011102108,6011102205,6018102201,6024105101]);
 async function showImage(image, src) {
   const token = artwork.get(image);
   const {kind,id} = token;
+  if(kind==="costume" && fullBodyIcons.has(id)){
+    image.src=dataUrl("/api/hasu/full/"+id+".webp");
+    return;
+  }
   const direct = kind === "member" ? packs?.members[id] :
     kind === "costume" ? lastSongPack?.defaults[id] : null;
   if (direct) { image.src = direct; return; }
@@ -680,17 +686,24 @@ function preview(item) {
   centerSong();
 }
 
-function renderSongs() {
+function matchingSongs(filters) {
   const query = $("search").value.trim().toLocaleLowerCase();
-  const { groups, kinds, singers, titleOrder } = songFilters;
+  const { groups, kinds, singers } = filters;
   const songs = catalog.songs.filter((item) => (!groups.size || groups.has(item.group))
     && (!kinds.size || kinds.has(item.kind))
     && (!singers.size || item.singers.some((member) => singers.has(member)))
     && (versionsBySong.get(item.id)||[item]).some(v=>
       [...Object.values(v.titles || {}),v.title,v.artist,artistLabel(v)].join(" ").toLocaleLowerCase().includes(query)));
+  return songs;
+}
+function renderSongs() {
+  const songs=matchingSongs(songFilters);
+  const {titleOrder,reverse,groups,kinds,singers}=songFilters;
+  $("open-song-filters").classList.toggle("active-filter",!!(groups.size||kinds.size||singers.size||titleOrder||reverse));
   const sortTitles = new Intl.Collator(language, { sensitivity: "base", numeric: true });
   songs.sort((a, b) => (titleOrder ? 0 : a.group - b.group)
     || sortTitles.compare(localTitle(a), localTitle(b)) || a.id - b.id);
+  if(reverse)songs.reverse();
   jackets?.disconnect();
   visibleSongs = songs;
   loopPad = songs.length > 1 ? 12 : 0;
@@ -951,11 +964,14 @@ function renderMemberChecks(container, roster, selection, label, onChange) {
       input.indeterminate = count > 0 && count < group.length;
     }
     for (const member of group) {
-      controls.append(checkOption(localName(member), selection.has(member.id), (checked) => {
+      const tile=checkOption(localName(member), selection.has(member.id), (checked) => {
         setChecked(selection, member.id, checked);
         refreshAll();
         onChange();
-      }));
+      });
+      tile.insertBefore(iconImage("member",member),tile.lastChild);
+      tile.style.setProperty("--member",member.color);
+      controls.append(tile);
     }
     refreshAll();
     field.append(filterLegend(tr(groupLabel)), all, controls);
@@ -963,32 +979,63 @@ function renderMemberChecks(container, roster, selection, label, onChange) {
   }
 }
 
+let pendingFilters;
+function updateFilterCount() {
+  $("filter-count").textContent=tr("{n}곡",{n:matchingSongs(pendingFilters).length});
+}
+function showFilterPage(members) {
+  $("filter-overview").hidden=members;
+  $("song-filter-members").hidden=!members;
+  [...$("filter-pages").children].forEach((b,i)=>b.setAttribute("aria-pressed",String(i===Number(members))));
+  $("filter-overview").parentElement.scrollTop=0;
+}
 function renderSongFilters() {
-  const fields = [
-    ["song-filter-groups", "그룹", Object.entries(groupLabels).map(([key, value]) => [Number(key), value])
-      .filter(([key]) => catalog.songs.some((item) => item.group === key)), songFilters.groups],
-    ["song-filter-kinds", "곡 유형", Object.entries(songKinds), songFilters.kinds],
-  ];
-  for (const [id, label, choices, selected] of fields) {
-    $(id).replaceChildren(filterLegend(tr(label)), ...choices.map(([key, name]) => (
-      checkOption(tr(name), selected.has(key), (checked) => {
-        setChecked(selected, key, checked);
-        renderSongs();
-      })
-    )));
+  const draft=pendingFilters;
+  const pages=$("filter-pages");
+  pages.replaceChildren();
+  for(const label of [({ko:"정렬 · 필터",ja:"並び替え・絞り込み",en:"Sort & filter"})[language],tr("가창 멤버")]){
+    const b=document.createElement("button");
+    b.type="button";b.textContent=label;
+    b.onclick=()=>showFilterPage(b!==pages.firstChild);
+    pages.append(b);
   }
-  $("song-filter-sort").replaceChildren(filterLegend(tr("정렬")));
-  for (const [titleOrder, label] of [[false, "그룹순"], [true, "이름순"]]) {
-    $("song-filter-sort").append(checkOption(tr(label), songFilters.titleOrder === titleOrder, () => {
-      songFilters.titleOrder = titleOrder;
-      const [group, title] = $("song-filter-sort").querySelectorAll("input");
-      group.checked = !titleOrder;
-      title.checked = titleOrder;
-      renderSongs();
+  const fields = [
+    ["song-filter-groups", "그룹", Object.entries(groupLabels).map(([key,value])=>[Number(key),value])
+      .filter(([key])=>catalog.songs.some(item=>item.group===key)),draft.groups],
+    ["song-filter-kinds", "곡 유형", Object.entries(songKinds),draft.kinds],
+  ];
+  for (const [id,label,choices,selected] of fields) {
+    const field=$(id);
+    field.replaceChildren(filterLegend(tr(label)));
+    const all=checkOption(tr("전체"),!selected.size,()=>{
+      selected.clear();
+      field.querySelectorAll("input").forEach((input,i)=>input.checked=i===0);
+      updateFilterCount();
+    });
+    field.append(all);
+    for(const [key,name] of choices){
+      field.append(checkOption(tr(name),selected.has(key),checked=>{
+        setChecked(selected,key,checked);
+        all.firstChild.checked=!selected.size;
+        updateFilterCount();
+      }));
+    }
+  }
+  function oneOf(id,title,prop,labels){
+    $(id).replaceChildren(filterLegend(title),...labels.map((label,i)=>{
+      const control=checkOption(label,draft[prop]===Boolean(i),()=>{
+        draft[prop]=Boolean(i);
+      });
+      control.firstChild.type="radio";
+      control.firstChild.name=prop;
+      return control;
     }));
   }
-  renderMemberChecks($("song-filter-members"), catalog.members,
-    songFilters.singers, "가창 멤버", renderSongs);
+  oneOf("song-filter-sort",tr("정렬"),"titleOrder",[tr("그룹순"),tr("이름순")]);
+  const [order,up,down]=({ko:["정렬 방향","오름차순","내림차순"],ja:["表示順","昇順","降順"],en:["Order","Ascending","Descending"]})[language];
+  oneOf("song-filter-direction",order,"reverse",["↑ "+up,"↓ "+down]);
+  renderMemberChecks($("song-filter-members"),catalog.members,draft.singers,"가창 멤버",updateFilterCount);
+  updateFilterCount();
 }
 
 function pickerItems() {
@@ -1308,20 +1355,23 @@ $("preview-cover").addEventListener("load", (event) => {
 });
 $("open-song-filters").addEventListener("click", () => {
   if (!catalog) return;
+  pendingFilters={...songFilters,groups:new Set(songFilters.groups),kinds:new Set(songFilters.kinds),singers:new Set(songFilters.singers)};
   renderSongFilters();
+  showFilterPage(false);
   $("song-filters").showModal();
 });
-for (const id of ["song-filters-close", "song-filters-done"]) {
-  $(id).addEventListener("click", () => $("song-filters").close());
-}
-$("song-filters-clear").addEventListener("click", () => {
-  songFilters.groups.clear();
-  songFilters.kinds.clear();
-  songFilters.singers.clear();
-  songFilters.titleOrder = false;
+$("song-filters-close").onclick=()=>$("song-filters").close();
+$("song-filters-done").onclick=()=>{
+  Object.assign(songFilters,pendingFilters);
+  $("song-filters").close();
   renderSongs();
+};
+$("song-filters-clear").onclick=()=>{
+  const membersPage=$("filter-overview").hidden;
+  pendingFilters={groups:new Set(),kinds:new Set(),singers:new Set(),titleOrder:false,reverse:false};
   renderSongFilters();
-});
+  showFilterPage(membersPage);
+};
 $("language").addEventListener("change", (event) => {
   language = event.target.value;
   syncPreviewSound();
@@ -1486,7 +1536,7 @@ async function start() {
     for (const member of members.values()) {
       for (const costume of member.costumes) {
         costume.member = member.id;
-        const key = fesCatalog.names[costume.id];
+        const key = costume.source==="hasu" && costume.name==="ライブ衣装01" ? "502" : fesCatalog.names[costume.id];
         if(key) costume.fesTitle=fesSongs.get(3030000+Number(key));
         costumes.set(costume.id, costume);
       }

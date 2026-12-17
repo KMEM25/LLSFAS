@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>스쿠스타 MV 뷰어</title>
-<link rel="stylesheet" href="./style.css?v=20">
+<link rel="stylesheet" href="./style.css?v=21">
 <script defer src="./engine/vendor/three-r128/three.min.js"></script>
 <script defer src="./engine/vendor/three-r128/OrbitControls.js"></script>
 <script defer src="./engine/vendor/three-r128/GLTFLoader.js"></script>
@@ -133,7 +133,7 @@
 <script defer src="./ui-language.js?v=6"></script>
 <script defer src="./engine/stages.js"></script>
 <script defer src="./engine/fes-catalog.js?v=2"></script>
-<script defer src="./app.js?v=28"></script>
+<script defer src="./app.js?v=29"></script>
 <script defer src="./engine/formation.js?v=4"></script>
 </head>
 <body>
@@ -152,16 +152,14 @@
 </div></header>
 <main class="shell studio">
 <section id="library" aria-labelledby="library-title">
+  <div class="library-deck">
   <div class="heading library-heading">
-    <h1 id="library-title" tabindex="-1">곡 목록</h1>
+    <h1 class="sr-only" id="library-title" tabindex="-1">곡 목록</h1>
+    <button id="open-song-filters" type="button" aria-haspopup="dialog">필터</button>
     <label class="search"><span id="search-label" class="sr-only">곡 또는 유닛 검색</span>
       <input type="search" id="search" placeholder="곡 또는 유닛 검색">
     </label>
   </div>
-  <div class="library-controls">
-    <button id="open-song-filters" type="button" aria-haspopup="dialog">필터</button>
-  </div>
-  <div class="library-deck">
     <section id="song-preview" class="song-preview" aria-labelledby="preview-title" hidden>
       
       <div class="preview-details">
@@ -279,12 +277,16 @@
 <dialog id="song-filters" aria-labelledby="song-filters-title">
   <div class="picker-head"><h2 id="song-filters-title">곡 필터</h2>
   <button id="song-filters-close" type="button" aria-label="닫기">×</button></div>
+  <div id="filter-pages"></div>
   <div class="filter-body">
-    <fieldset id="song-filter-groups"></fieldset><fieldset id="song-filter-kinds"></fieldset>
-    <fieldset id="song-filter-sort"></fieldset><div id="song-filter-members" class="member-checks"></div>
+    <div id="filter-overview">
+      <fieldset id="song-filter-groups"></fieldset><fieldset id="song-filter-kinds"></fieldset>
+      <fieldset id="song-filter-sort"></fieldset><fieldset id="song-filter-direction"></fieldset>
+    </div>
+    <div id="song-filter-members" class="member-checks"></div>
   </div>
   <div class="filter-footer"><button id="song-filters-clear" type="button">초기화</button>
-  <button id="song-filters-done" type="button">적용</button></div>
+  <output id="filter-count"></output><button id="song-filters-done" type="button">적용</button></div>
 </dialog>
 <audio id="soundtrack" preload="auto"></audio>
 <audio id="preview-audio" preload="none" loop></audio>
