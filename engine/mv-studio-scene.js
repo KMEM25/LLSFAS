@@ -1565,7 +1565,8 @@
             record.mixer = new T.AnimationMixer(gltf.scene);
             record.mixer.clipAction(gltf.animations[0]).play();
           }
-          record.physics = global.MVStudioPhysics?.create(record.root, entry.spec.rig?.physics,
+          // The hidden donor provides motion only. The visible rig solves its own hair and cloth.
+          record.physics = entry.spec.hasu ? null : global.MVStudioPhysics?.create(record.root, entry.spec.rig?.physics,
             entry.spec.motion?.physics ?? project?.motionPhysics);
           record.constraints = global.ViewerConstraints?.create(record.root, entry.spec.rig?.constraints);
           record.memberShadow = await global.MVStudioMemberShadow?.apply(T, record.root, gltf.parser, memberShadows);

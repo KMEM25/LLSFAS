@@ -169,7 +169,7 @@ export function bridge(rig,model,controls){
     const fingers=window.HasunosoraRig.fingerMotion(T,byName);
     const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName);
     const update = (time,mouth) => {
-      sourceRoot.updateWorldMatrix(true, true);
+      sourceRoot.updateWorldMatrix(true, false);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
       hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
       localHip.y *= heightRatio;

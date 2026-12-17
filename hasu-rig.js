@@ -528,12 +528,27 @@
     return ()=>{for(const t of tracks)t.to.quaternion.copy(t.pre).multiply(t.from.quaternion).multiply(t.post).normalize()};
   }
 
+  function shareSkins(model) {
+    // glTF primitives can have distinct Skeleton instances for the same skin.
+    // Share the bone texture only when both joints and bind matrices match.
+    const skins = [];
+    model.traverse(mesh => {
+      if (!mesh.isSkinnedMesh) return;
+      const s = mesh.skeleton;
+      const match = skins.find(other => other.bones.length === s.bones.length &&
+        s.bones.every((bone,i) => bone === other.bones[i] && s.boneInverses[i].equals(other.boneInverses[i])));
+      if (match) mesh.skeleton = match;
+      else skins.push(s);
+    });
+  }
+
   function create(T, sourceRoot, model, avatar, face, events, slot = 1) {
     const source = joints(sourceRoot, true), target = joints(model, false);
     const names = { ...Object.fromEntries(Object.entries(avatar.bones || {}).map(([humanoid, index]) =>
       [humanoid, avatar.nodes?.[index]?.name])), ...model.userData.humanoidBones };
     const originals = [];
     sourceRoot.traverse((node) => { if (node.isMesh) originals.push(node); });
+    shareSkins(model);
     sourceRoot.add(model);
     sourceRoot.updateWorldMatrix(true, true);
     const rootQ = new T.Quaternion(), invRoot = new T.Quaternion(), q = new T.Quaternion();
@@ -594,7 +609,7 @@
     const sampleFace = faceRig(model, face, events || [], slot);
 
     return { setLighting, update(time) {
-      sourceRoot.updateWorldMatrix(true, true);
+      sourceRoot.updateWorldMatrix(true, false);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
       hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
       localHip.y *= heightRatio;
@@ -614,5 +629,5 @@
     } };
   }
 
-  window.HasunosoraRig = { create, load, lowerBody, fingerMotion };
+  window.HasunosoraRig = { create, load, shareSkins, lowerBody, fingerMotion };
 })();

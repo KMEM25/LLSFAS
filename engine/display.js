@@ -16,9 +16,9 @@ window.mvDisplay=(()=>{
     en:["Playback settings","Graphics","Physics","Frame limit","Show live FPS","Auto","Low","Medium","High","Light","Full","Close","Actual FPS depends on the display refresh rate and device performance."]
   };
   let tier=small?1:2,slow=0,fast=0,last=0,count=0,due=0,seen=-1,active=false;
-  const level=()=>settings.quality==="auto"?tier:choices.quality.indexOf(settings.quality)-1;
-  const rate=()=>settings.rate==="auto"?(tier===0?30:60):Number(settings.rate);
-  const light=()=>settings.physics==="light" || (settings.physics==="auto" && (tier===0 || small));
+  const level=()=>settings.quality==="auto"?Math.max(0,tier):choices.quality.indexOf(settings.quality)-1;
+  const rate=()=>settings.rate==="auto"?(tier<0?30:60):Number(settings.rate);
+  const light=()=>settings.physics==="light" || (settings.physics==="auto" && tier<=0);
   function labels(){
     const n=names[language];
     for(const b of document.querySelectorAll(".display-button"))b.title=b.ariaLabel=n[0];
@@ -60,6 +60,8 @@ window.mvDisplay=(()=>{
     ratio(height){
       const dpr=Math.min(2,devicePixelRatio||1);
       const i=level();
+      if(mobile && settings.quality==="auto" && i===1)
+        return Math.min(Math.max(1,dpr*.9),900/Math.max(1,height));
       return Math.min([.78*dpr,dpr,Math.max(dpr,mobile?1.5:1.35)][i], [540,900,1440][i]/Math.max(1,height));
     },
     start(value){
@@ -83,10 +85,14 @@ window.mvDisplay=(()=>{
       count=0;last=now;
       if(elapsed>2300 || ![settings.quality,settings.physics,settings.rate].includes("auto"))return;
       const target=Math.min(rate(),60);
-      slow=fps<target*.78?slow+1:0;
+      // Reduce GPU load before cutting cloth cadence. Only cap at 30
+      // when sustained throughput remains far below 60 at minimum quality.
+      const limit=tier===0 ? .64 : .91;
+      slow=fps<target*limit?slow+1:0;
       fast=fps>target*.95?fast+1:0;
-      if((slow>=2 && tier>0)||(fast>=12 && tier<2)){
-        tier+=slow>=2?-1:1;
+      const floor=settings.rate==="auto"?-1:0;
+      if((slow>=3 && tier>floor)||(fast>=15 && tier<2)){
+        tier+=slow>=3?-1:1;
         queueMicrotask(apply);
       }
     }

@@ -75,6 +75,7 @@ export function create(container,root,item) {
          }
        }
        const sub=substitutes.get(cid);
+       window.HasunosoraRig.shareSkins(sub?.model || rig.model);
        prepareHands(rig,sub);
        if(!sub){
          const pairs=new Map();
