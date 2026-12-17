@@ -121,7 +121,9 @@
           }
           return compile(direct[i]);
         }),
-        open:compile(face?.open), blink:compile(face?.blink || neutral?.blink || shut),
+        // Stylized closed lids in an open preset conflict with SIFAS eye cues.
+        open:compile(Object.fromEntries(Object.entries(face?.open || {}).filter(
+          ([name])=>!/Eyelids_Anime/i.test(name)))), blink:compile(face?.blink || neutral?.blink || shut),
       };
     }
     const plain=style("normal","normal-02"), smile=style("smile","adult-samile","laugh-little","laugh","laught"),
@@ -474,27 +476,16 @@
       const legMask=mesh.skeleton.bones.map(b=>legs.some(([upper])=>upper.to===b));
       const hipIndex=mesh.skeleton.bones.indexOf(hip);
       const linked=followHem && named && !mask.some(Boolean) && legMask.some(Boolean) && hipIndex>=0;
-      // These pleats already follow the thighs during skinning. Share
-      // some weight with the hips so a kick does not pull up the whole hem.
+      // Drive skirt-only meshes in pelvis space. Thigh skinning would
+      // apply the leg rotation a second time after the contact solve.
       if(linked){
         const si=skinIndex.clone(), sw=skinWeight.clone();
+        for(let i=0;i<position.count;i++){
+          si.setXYZW(i,hipIndex,0,0,0);
+          sw.setXYZW(i,1,0,0,0);
+        }
         mesh.geometry.setAttribute("skinIndex",si);
         mesh.geometry.setAttribute("skinWeight",sw);
-        for(let i=0;i<position.count*4;i+=4){
-          let dst=-1;
-          for(let j=i;j<i+4;j++){
-            if(si.array[j]===hipIndex){dst=j;break;}
-            if(sw.array[j]===0)dst=j;
-          }
-          if(dst<0)continue;
-          let transfer=0;
-          for(let j=i;j<i+4;j++)if(legMask[si.array[j]]){
-            const part=sw.array instanceof Float32Array ? sw.array[j]*.22 : Math.round(sw.array[j]*.22);
-            sw.array[j]-=part;transfer+=part;
-          }
-          if(transfer){si.array[dst]=hipIndex;sw.array[dst]+=transfer;}
-        }
-        return;
       }
       const bind=inverse.clone().multiply(mesh.matrixWorld), back=bind.clone().invert();
       // UV seams split identical physical vertices. Solve them once and
@@ -537,7 +528,7 @@
         v.leftW=T.MathUtils.smoothstep(v.lateral,-.8,.35);
         v.rightW=T.MathUtils.smoothstep(-v.lateral,-.8,.35);
       }
-      panels.push({attr,verts,back,fitted,seams:new Uint32Array(seams)});
+      panels.push({attr,verts,back,fitted,linked,seams:new Uint32Array(seams)});
     });
     const v=V(),delta=V(),offset=V(),tmp=V();
     const toes=legs.map(l=>l[3]||l[2]);
@@ -603,6 +594,7 @@
         const local=Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span));
         const raised=c.dir.angleTo(gravity);
         elevation=Math.max(elevation,raised);
+        c.pitch=Math.max(0,local-.02);
         c.bend=Math.min(local,raised);
         bend=Math.max(bend,c.bend);
       }
@@ -637,11 +629,32 @@
       const nearL=T.MathUtils.smoothstep(leftLift.bend-clearance,0,.18);
       const nearR=T.MathUtils.smoothstep(rightLift.bend-clearance,0,.18);
       const sideWeightFor=side=>contact-(1-share)*Math.abs(side)*(contact-(side>0?nearL:nearR))*.74;
-      for(const {attr,verts,back,fitted,seams} of panels){
+      for(const {attr,verts,back,fitted,linked,seams} of panels){
         for(let index=0;index<verts.length;index++){
           const {i,p,radial,w,thigh,shin,a,b,f,room,weights,leftW,rightW,frontW,backW,depth}=verts[index];
           // Keep a fitted cross-section around both legs even if a knee
           // traverses the whole panel in a single frame.
+          if(linked){
+            v.copy(p);
+            const {facing,lateral}=verts[index];
+            // Rotate the front pleats around the waist. Leave the back
+            // hanging and allow extra width only where the knee advances.
+            const gain=T.MathUtils.smoothstep(depth,-.055,.03);
+            const theta=Math.max(leftLift.pitch*T.MathUtils.smoothstep(lateral,-1,-.47),
+              rightLift.pitch*T.MathUtils.smoothstep(-lateral,-1,-.47));
+            const turn=theta*gain*T.MathUtils.smoothstep(facing,-.66,.14);
+            const dz=tmp.subVectors(p,center).dot(front)-.058;
+            const dy=depth+.074;
+            const s=Math.sin(turn),c=Math.cos(turn);
+            v.addScaledVector(down,dy*(c-1)-dz*s).addScaledVector(front,dy*s+dz*(c-1));
+            const side=lateral>0?leftLift.side:rightLift.side;
+            const spread=(side*lateral>0?side:0)*T.MathUtils.smoothstep(Math.abs(lateral),.1,.9);
+            v.addScaledVector(left,spread*Math.max(0,depth)/length
+              + lateral*.044*gain*T.MathUtils.smoothstep(theta,.28,1.1));
+            v.applyMatrix4(back);
+            attr.setXYZ(i,v.x,v.y,v.z);
+            continue;
+          }
           if(fitted){
             let fore=0,aft=0,sideL=0,sideR=0;
             for(let leg=0;leg<4;leg+=2){
