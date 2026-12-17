@@ -106,7 +106,9 @@
     const compile = (pose) => Object.entries(pose || {}).flatMap(([name, intensity]) =>
       (targets.get(name) || []).map((target) => {
         managed.add(target);
-        return [target, intensity / 100];
+        // Retain a little widening without importing full surprise poses.
+        const value = /Eyelids_Open$/i.test(name) ? Math.min(18, intensity * .4) : intensity;
+        return [target, value / 100];
       }));
     function style(...keys) {
       const key=keys.map(k=>"expression_"+k).find(k=>mouths[k] || faces[k]);
@@ -478,7 +480,7 @@
       const linked=followHem && named && !mask.some(Boolean) && legMask.some(Boolean) && hipIndex>=0;
       // Drive skirt-only meshes in pelvis space. Thigh skinning would
       // apply the leg rotation a second time after the contact solve.
-      if(linked){
+      if(followHem && named && hipIndex>=0){
         const si=skinIndex.clone(), sw=skinWeight.clone();
         for(let i=0;i<position.count;i++){
           si.setXYZW(i,hipIndex,0,0,0);
@@ -634,7 +636,7 @@
           const {i,p,radial,w,thigh,shin,a,b,f,room,weights,leftW,rightW,frontW,backW,depth}=verts[index];
           // Keep a fitted cross-section around both legs even if a knee
           // traverses the whole panel in a single frame.
-          if(linked){
+          if(linked || (followHem && clearance<=.09)){
             v.copy(p);
             const {facing,lateral}=verts[index];
             // Rotate the front pleats around the waist. Leave the back
@@ -642,7 +644,9 @@
             const gain=T.MathUtils.smoothstep(depth,-.055,.03);
             const theta=Math.max(leftLift.pitch*T.MathUtils.smoothstep(lateral,-1,-.47),
               rightLift.pitch*T.MathUtils.smoothstep(-lateral,-1,-.47));
-            const turn=theta*gain*T.MathUtils.smoothstep(facing,-.66,.14);
+            const ease=T.MathUtils.smoothstep(depth,.05,.28);
+            const slack=Math.min(.35,clearance*.58+verts[index].flare*.65+.06);
+            const turn=Math.max(0,theta-ease*slack)*gain*T.MathUtils.smoothstep(facing,-.66,.14);
             const dz=tmp.subVectors(p,center).dot(front)-.058;
             const dy=depth+.074;
             const s=Math.sin(turn),c=Math.cos(turn);
@@ -651,6 +655,16 @@
             const spread=(side*lateral>0?side:0)*T.MathUtils.smoothstep(Math.abs(lateral),.1,.9);
             v.addScaledVector(left,spread*Math.max(0,depth)/length
               + lateral*.044*gain*T.MathUtils.smoothstep(theta,.28,1.1));
+            // During a bow the pelvis pitches forward over planted feet.
+            // Let the back pleats fall with gravity too.
+            if(drape && depth>-.045){
+              const z=tmp.subVectors(p,center).dot(front);
+              const tilt=drape*T.MathUtils.smoothstep(depth,-.045,.065);
+              const sn=gravity.dot(front), cs=gravity.dot(down);
+              tmp.copy(p).addScaledVector(front,(depth+.04)*sn+z*(cs-1))
+                .addScaledVector(down,(depth+.04)*(cs-1)-z*sn);
+              v.lerp(tmp,tilt*(1-T.MathUtils.smoothstep(facing,-.4,.32)));
+            }
             v.applyMatrix4(back);
             attr.setXYZ(i,v.x,v.y,v.z);
             continue;
@@ -770,6 +784,20 @@
               fall=Math.min(fall,Math.max(0,tmp.length()-cap.radius-.01));
             }
             v.addScaledVector(gravity,fall);
+          }
+          // A bent thigh can pass through the near side of a flared panel.
+          // Rotate around the waist, tapering over the adjoining pleats.
+          if(followHem && bend>.5 && verts[index].facing>-.62){
+            const {facing,lateral}=verts[index];
+            const pitch=Math.max(leftLift.pitch*T.MathUtils.smoothstep(lateral,-1,-.35),
+              rightLift.pitch*T.MathUtils.smoothstep(-lateral,-1,-.35));
+            const arc=Math.max(0,pitch-clearance*.86-.20*T.MathUtils.smoothstep(depth,.14,.39))*T.MathUtils.smoothstep(facing,-.62,.28);
+            const dz=tmp.subVectors(p,center).dot(front)-.065;
+            const dy=depth+.065;
+            const s=Math.sin(arc),c=Math.cos(arc);
+            tmp.copy(p).addScaledVector(down,dy*(c-1)-dz*s).addScaledVector(front,dy*s+dz*(c-1));
+            v.lerp(tmp,T.MathUtils.smoothstep(depth,-.03,.055)*T.MathUtils.smoothstep(bend,.5,1.1)*
+              T.MathUtils.smoothstep(facing,-.62,.03));
           }
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);

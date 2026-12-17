@@ -325,8 +325,9 @@
             else delete shader.defines.CROSS_SEATING;
             shader.needsUpdate = true;
           }
-          // Just Believe uses one timeline for all audience sections.
-          if (!matching.length && crossesSeats &&
+          // Both venues share the aud_01 timeline across their seating blocks.
+          const sharedAudience = crossesSeats || project?.stage?.sceneName === "bg0029_01_s1";
+          if (!matching.length && sharedAudience &&
               /^aud_root\/aud_\d+$/.test(meta.bindingSuffix)) {
             matching = project.tracks.filter(t => t.kind === "crowd" && t.binding?.endsWith("/aud_root/aud_01"));
           }
