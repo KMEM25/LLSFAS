@@ -4,7 +4,7 @@ import {ChunkStore} from '@reader/src/live/motion.ts';
 import {bridge,makeDirector,prepareHands} from './fbridge';
 // Keep the lowest toe above the stage for native rigs. Undo the offset
 // before the next authored pose so seeking and paused frames cannot drift.
-// Thigh-weighted pleats have no independent skirt bones. On seated poses
+// For independent skirt chains in seated poses,
 // solve vertical contact in world space, then map it back through skinning.
 function seatedHem(model){
   let skirt,hips;
@@ -15,22 +15,22 @@ function seatedHem(model){
     if(n.isBone && /_[LR]Foot$/.test(n.name))feet.push(n);
     if(n.isBone && /_[LR]Leg$/.test(n.name))knees.push(n);
   });
-  if(!hips || !skirt || feet.length!==2 || knees.length!==2 || skirt.skeleton.bones.some(b=>/skirt/i.test(b.name)))return;
+  if(!hips || !skirt || feet.length!==2 || knees.length!==2)return;
   const {position,skinIndex,skinWeight}=skirt.geometry.attributes;
   const rest=position.array.slice(),v=new T.Vector3(),delta=new T.Vector3();
   const joints=skirt.skeleton.bones.map(()=>new T.Matrix4());
-  const skin=new T.Matrix4(),a=new T.Matrix3(),ankles=feet.map(()=>new T.Vector3());
+  const skin=new T.Matrix4(),a=new T.Matrix3(),caps=knees.map(()=>new T.Vector3()),ankles=feet.map(()=>new T.Vector3());
   let active=false;
   return ()=>{
     const hipY=hips.getWorldPosition(v).y;
-    const amount=1-T.MathUtils.smoothstep(hipY,.16,.36);
+    const amount=1-T.MathUtils.smoothstep(hipY,.13,.28);
     if(!amount){
       if(active){position.array.set(rest);position.needsUpdate=true;active=false}
       return;
     }
     active=true;
     feet.forEach((f,j)=>f.getWorldPosition(ankles[j]));
-    const top=Math.max(hipY+.12,knees[0].getWorldPosition(v).y+.105,knees[1].getWorldPosition(v).y+.105);
+    knees.forEach((k,j)=>k.getWorldPosition(caps[j]));
     const {bones,boneInverses}=skirt.skeleton;
     for(let j=0;j<bones.length;j++){
       bones[j].updateWorldMatrix(true,false);
@@ -50,11 +50,16 @@ function seatedHem(model){
         const r2=(v.x-foot.x)**2+(v.z-foot.z)**2;
         floor=Math.max(floor,(foot.y+.081)*(1-T.MathUtils.smoothstep(r2,.008,.043)));
       }
-      const dy=(Math.max(floor,v.y)-v.y-.78*Math.max(0,v.y-top))*amount;
+      let top=hipY+.10;
+      for(const knee of caps){
+        const r2=(v.x-knee.x)**2+(v.z-knee.z)**2;
+        top=Math.max(top,knee.y+.10-Math.sqrt(r2+.0025)*.64);
+      }
+      const dy=(Math.max(floor,v.y)-v.y-.98*Math.max(0,v.y-top))*amount;
       v.fromArray(rest,i*3);
       if(dy!==0){
         a.setFromMatrix4(skin).invert();
-        delta.set(0,dy,0).applyMatrix3(a).clampLength(0,.30);
+        delta.set(0,dy,0).applyMatrix3(a).clampLength(0,.52);
         v.add(delta);
       }
       position.setXYZ(i,v.x,v.y,v.z);
@@ -64,7 +69,16 @@ function seatedHem(model){
 }
 
 function nativePose(rig) {
- const seated=seatedHem(rig.model);
+ const mesh=rig.model.getObjectByName('Skirt');
+ const legs=new Map();
+ for(const [key,i] of Object.entries(rig.solver.av.bones)){
+   const bone=rig.nodes[i];
+   if(bone && /^(Hips|(Left|Right)(UpperLeg|LowerLeg|Foot|Toes))$/.test(key))
+     legs.set(key,{from:bone,to:bone});
+ }
+ const fitted=mesh?.isSkinnedMesh && !mesh.skeleton.bones.some(b=>/skirt/i.test(b.name)) &&
+   ['Hips','LeftUpperLeg','RightUpperLeg','LeftLowerLeg','RightLowerLeg','LeftFoot','RightFoot'].every(k=>legs.has(k));
+ const seated=fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
  const skirt=skirtPose(rig), release=rig.release, toes=[];
  const model=rig.model, local=new T.Vector3(), rest=new T.Vector3();
  model.traverse(n=>{if(n.isBone && /_[LR]ToeBase$/.test(n.name))toes.push(n)});

@@ -1319,7 +1319,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=21");
+      const fes = await import("./engine/fes.js?v=22");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {

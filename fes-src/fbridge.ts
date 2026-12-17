@@ -169,7 +169,8 @@ export function bridge(rig,model,controls){
         }
       }
     });
-    const channels=['mouth-a','mouth-i','mouth-u','mouth-e','mouth-o','mouth-closed','eyes-closed'].map(id=>
+    const channels=['mouth-a','mouth-i','mouth-u','mouth-e','mouth-o','mouth-closed','eyes-closed',
+      'eyes-smile','eyes-wink-left','eyes-wink-right'].map(id=>
       (controls?.find(c=>c.id===id)?.targets||[]).map(t=>[morphs.get(t.node),t.index]));
     sourceRoot.add(model);
     sourceRoot.updateWorldMatrix(true, true);
@@ -230,9 +231,24 @@ export function bridge(rig,model,controls){
 
     const fingers=window.HasunosoraRig.fingerMotion(T,byName);
     const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
-    const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName);
+    const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName,true,true);
     addMemberOutlines(model);
-    const update = (time,mouth) => {
+    // Multiple expressions share the same white-line morph. Clear once
+    // before blending, otherwise a later zero overwrites the active lid.
+    const lids=channels.slice(6);
+    function addLid(index,amount){
+      if(!amount)return;
+      for(const [weights,j] of lids[index])if(weights)weights[j]+=amount;
+    }
+    function applyLid(slot,weight,blink){
+      const key=slot?.key || '';
+      if(key.includes('wink') && /-[lr]$/.test(key)){
+        addLid(key.endsWith('-l')?2:3,weight);
+      }else if(key.includes('-close')){
+        addLid(/smile|laugh|happy/.test(key)?1:0,weight);
+      }else if(slot?.blink!==false)addLid(0,weight*blink);
+    }
+    const update = (time,mouth,blink,face,expr) => {
       sourceRoot.updateWorldMatrix(true, false);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
       hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
@@ -243,8 +259,11 @@ export function bridge(rig,model,controls){
       hips.to.position.copy(localHip.applyMatrix4(inverseParent));
       rotatePose();
       solveLegs(time);
-      const blink=Math.max(0,1-Math.abs((time%3.87)-2.1)/.09);
-      channels.forEach((list,i)=>{for(const [weights,j] of list)if(weights)weights[j]=i===6?blink:mouth[i]});
+      for(let i=0;i<6;i++)for(const [weights,j] of channels[i])if(weights)weights[j]=mouth[i];
+      for(const list of lids)for(const [weights,j] of list)if(weights)weights[j]=0;
+      const w=T.MathUtils.clamp(expr.w,0,1);
+      applyLid(face?.slot(expr.next),w,blink);
+      if(w<1)applyLid(face?.slot(expr.last),1-w,blink);
     };
     // Retain the prop's authored axes. Translate its grip with the new palm.
     const a=new T.Vector3(), b=new T.Vector3();

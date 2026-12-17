@@ -16,7 +16,7 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  // A substituted actor has its own face and secondary motion. Keep the
  // donor body pose for the camera and props, but skip invisible facial morphs.
  .replace('if (rig.face && this.facesFor(m))', 'if (!rig.sifas && rig.face && this.facesFor(m))')
- .replace('this.applyPose(rig, pose);','rig.release?.();this.applyPose(rig, pose);rig.skirtPose?.();rig.sifas?.(t,this.lips.sample(src.cid,t));')
+ .replace('this.applyPose(rig, pose);','rig.release?.();this.applyPose(rig, pose);rig.skirtPose?.();rig.sifas?.(t,this.lips.sample(src.cid,t),blinkAt(m.cid,t),rig.face,this.faceExpression(rig,src,t));')
  .replace('else if (this.onAir && (this.cameraTrack || this.timelineCams)) this.applyBroadcastCamera(t);',
    'else if (this.onAir && (this.cameraTrack || this.timelineCams)) {this.applyBroadcastCamera(t);this.autoCamera?.(t,true);}')
  .replace('else this.controls.update();\n    this.render();','else if(this.onAir && this.autoCamera)this.autoCamera(t);else this.controls.update();\n    this.render();')

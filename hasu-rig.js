@@ -395,7 +395,7 @@
     return Number.isFinite(gap)?T.MathUtils.clamp(gap,.08,.64):.16;
   }
 
-  function lowerBody(T, model, pairs, followHem=false) {
+  function lowerBody(T, model, pairs, followHem=false, concert=false) {
     const hip=pairs.get("Hips").to, V=()=>new T.Vector3();
     const legs=["Left","Right"].map(side=>["UpperLeg","LowerLeg","Foot","Toes"].map(k=>pairs.get(side+k)));
     if(legs.some(l=>!l[0]||!l[1]||!l[2])) return ()=>{};
@@ -596,7 +596,10 @@
         const local=Math.atan2(Math.max(0,c.forward/1.17),Math.max(.01,c.span));
         const raised=c.dir.angleTo(gravity);
         elevation=Math.max(elevation,raised);
-        c.pitch=Math.max(0,local-.02);
+        // Seated live poses can place a knee above the hip joint.
+        const folded=concert ? T.MathUtils.smoothstep(raised,1.12,1.63)*
+          T.MathUtils.smoothstep(local,.95,1.4) : 0;
+        c.pitch=Math.max(0,local-.02+folded*.125);
         c.bend=Math.min(local,raised);
         bend=Math.max(bend,c.bend);
       }
@@ -646,7 +649,7 @@
               rightLift.pitch*T.MathUtils.smoothstep(-lateral,-1,-.47));
             const ease=T.MathUtils.smoothstep(depth,.05,.28);
             const slack=Math.min(.35,clearance*.58+verts[index].flare*.65+.06);
-            const turn=Math.max(0,theta-ease*slack)*gain*T.MathUtils.smoothstep(facing,-.66,.14);
+            const turn=Math.max(0,theta-ease*slack)*gain*T.MathUtils.smoothstep(facing,-.66,concert ? -.045 : .14);
             const dz=tmp.subVectors(p,center).dot(front)-.058;
             const dy=depth+.074;
             const s=Math.sin(turn),c=Math.cos(turn);
@@ -654,7 +657,7 @@
             const side=lateral>0?leftLift.side:rightLift.side;
             const spread=(side*lateral>0?side:0)*T.MathUtils.smoothstep(Math.abs(lateral),.1,.9);
             v.addScaledVector(left,spread*Math.max(0,depth)/length
-              + lateral*.044*gain*T.MathUtils.smoothstep(theta,.28,1.1));
+              + lateral*(concert ? .059 : .044)*gain*T.MathUtils.smoothstep(theta,.28,1.1));
             // During a bow the pelvis pitches forward over planted feet.
             // Let the back pleats fall with gravity too.
             if(drape && depth>-.045){

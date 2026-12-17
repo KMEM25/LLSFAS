@@ -392,6 +392,12 @@
             transform[13] = position[1];
             transform[14] = position[2];
           }
+          // MIRAI TICKET stores each block's placement on its parent.
+          // The shader consumes Unity-local centers and bypasses modelMatrix.
+          if (project?.stage?.sceneName === "bg0029_01_s1" &&
+              meta.bindingSuffix === "aud_root/" + node.parent?.name) {
+            u.uLocalToPreview.value.premultiply(node.parent.matrix);
+          }
           member.inputs = constantInput;
         }
         node.material = shader;
