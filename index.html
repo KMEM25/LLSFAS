@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스쿠스타 MV 뷰어</title>
+<link rel="stylesheet" href="./style.css?v=13">
+<script defer src="./engine/vendor/three-r128/three.min.js"></script>
+<script defer src="./engine/vendor/three-r128/OrbitControls.js"></script>
+<script defer src="./engine/vendor/three-r128/GLTFLoader.js"></script>
+<script defer src="./engine/sifas-material.js"></script>
+<script defer src="./engine/viewer-editing.js"></script>
+<script defer src="./engine/viewer-expressions.js"></script>
+<script defer src="./engine/viewer-outlines.js"></script>
+<script defer src="./engine/viewer-game-physics-math.js"></script>
+<script defer src="./engine/viewer-game-physics-collision.js"></script>
+<script defer src="./engine/viewer-game-physics.js"></script>
+<script defer src="./engine/viewer-physics.js"></script>
+<script defer src="./engine/viewer-motion-timeline.js"></script>
+<script defer src="./engine/viewer-rig.js"></script>
+<script defer src="./engine/viewer-quality.js"></script>
+<script defer src="./engine/viewer-thumbnails.js"></script>
+<script defer src="./engine/viewer-persistence.js"></script>
+<script defer src="./engine/viewer-near-clip.js"></script>
+<script defer src="./engine/viewer-mesh-runtime.js"></script>
+<script defer src="./engine/viewer-uv-color.js"></script>
+<script defer src="./engine/viewer-mesh-tools.js"></script>
+<script defer src="./engine/viewer-transplants.js"></script>
+<script defer src="./engine/viewer-accessories.js"></script>
+<script defer src="./engine/vendor/fflate-0.8.2/fflate.min.js"></script>
+<script defer src="./engine/texture-png.js"></script>
+<script defer src="./engine/texture-color-math.js"></script>
+<script defer src="./engine/texture-paint-engine.js"></script>
+<script defer src="./engine/texture-uv-selection.js"></script>
+<script defer src="./engine/texture-blush.js"></script>
+<script defer src="./engine/viewer-texture-tools.js"></script>
+<script defer src="./engine/viewer-interaction-tools.js"></script>
+<script defer src="./engine/mv-studio-props.js"></script>
+<script defer src="./engine/model-viewer.js"></script>
+<script defer src="./engine/mv-studio-lighting.js"></script>
+<script defer src="./engine/mv-studio-mixer.js"></script>
+<script defer src="./engine/mv-studio-prop-light.js"></script>
+<script defer src="./engine/mv-studio-dof-focus.js"></script>
+<script defer src="./engine/mv-studio-event-fields.js"></script>
+<script defer src="./engine/mv-studio-penlight.js"></script>
+<script defer src="./engine/mv-studio-stage-flash.js"></script>
+<script defer src="./engine/mv-studio-stage-material.js"></script>
+<script defer src="./engine/mv-studio-stage-coloring.js"></script>
+<script defer src="./engine/mv-studio-stage-motion.js"></script>
+<script defer src="./engine/mv-studio-title.js"></script>
+<script defer src="./engine/mv-studio-stage-particles.js"></script>
+<script defer src="./engine/mv-studio-stage-spotlight.js"></script>
+<script defer src="./engine/mv-studio-butterfly-simulation.js"></script>
+<script defer src="./engine/mv-studio-butterfly-glow-simulation.js"></script>
+<script defer src="./engine/mv-studio-butterfly-shine-simulation.js"></script>
+<script defer src="./engine/mv-studio-butterfly-dust-simulation.js"></script>
+<script defer src="./engine/mv-studio-butterfly.js"></script>
+<script defer src="./engine/mv-studio-ribbon-shine-simulation.js"></script>
+<script defer src="./engine/mv-studio-ribbon-shine.js"></script>
+<script defer src="./engine/mv-studio-center-stars.js"></script>
+<script defer src="./engine/mv-studio-companion-sim.js"></script>
+<script defer src="./engine/mv-studio-moving-companions.js"></script>
+<script defer src="./engine/mv-studio-rain-simulation.js"></script>
+<script defer src="./engine/mv-studio-rain-floor-simulation.js"></script>
+<script defer src="./engine/mv-studio-rain.js"></script>
+<script defer src="./engine/mv-studio-autumn-leaves-simulation.js"></script>
+<script defer src="./engine/mv-studio-autumn-floor-simulation.js"></script>
+<script defer src="./engine/mv-studio-autumn-burst-simulation.js"></script>
+<script defer src="./engine/mv-studio-autumn-red-burst-simulation.js"></script>
+<script defer src="./engine/mv-studio-autumn-leaves.js"></script>
+<script defer src="./engine/mv-studio-confetti-air-simulation.js"></script>
+<script defer src="./engine/mv-studio-confetti-floor-simulation.js"></script>
+<script defer src="./engine/mv-studio-confetti.js"></script>
+<script defer src="./engine/mv-studio-camera-math.js"></script>
+<script defer src="./engine/mv-studio-camera-curves.js"></script>
+<script defer src="./engine/mv-studio-camera-keys.js"></script>
+<script defer src="./engine/mv-studio-free-camera.js"></script>
+<script defer src="./engine/mv-studio-speed-back.js"></script>
+<script defer src="./engine/mv-studio-display-lights.js"></script>
+<script defer src="./engine/mv-studio-stage-glow-simulation.js"></script>
+<script defer src="./engine/mv-studio-stage-glow.js"></script>
+<script defer src="./engine/mv-studio-stage-lens-simulation.js"></script>
+<script defer src="./engine/mv-studio-stage-dust-simulation.js"></script>
+<script defer src="./engine/mv-studio-particle-systems.js"></script>
+<script defer src="./engine/mv-studio-control-prefabs.js"></script>
+<script defer src="./engine/mv-studio-stage-burst-simulation.js"></script>
+<script defer src="./engine/mv-studio-stage-lens.js"></script>
+<script defer src="./engine/mv-studio-momiji-leaves-simulation.js"></script>
+<script defer src="./engine/mv-studio-momiji-fan-simulation.js"></script>
+<script defer src="./engine/mv-studio-momiji.js"></script>
+<script defer src="./engine/mv-studio-falling-simulation.js"></script>
+<script defer src="./engine/mv-studio-falling-display.js"></script>
+<script defer src="./engine/mv-studio-break-simulation.js"></script>
+<script defer src="./engine/mv-studio-stage-break.js"></script>
+<script defer src="./engine/mv-studio-finale-floor-simulation.js"></script>
+<script defer src="./engine/mv-studio-finale-floor.js"></script>
+<script defer src="./engine/mv-studio-sparks-b-simulation.js"></script>
+<script defer src="./engine/mv-studio-sparks-a-simulation.js"></script>
+<script defer src="./engine/mv-studio-sparks-a-secondary-simulation.js"></script>
+<script defer src="./engine/mv-studio-sparks-a-smoke-simulation.js"></script>
+<script defer src="./engine/mv-studio-sparks-roop-simulation.js"></script>
+<script defer src="./engine/mv-studio-stage-sparks.js"></script>
+<script defer src="./engine/mv-studio-camera-follow.js"></script>
+<script defer src="./engine/mv-studio-stage-overlay.js"></script>
+<script defer src="./engine/mv-studio-soft-billboards.js"></script>
+<script defer src="./engine/mv-studio-stage-beam.js"></script>
+<script defer src="./engine/mv-studio-laser-core-simulation.js"></script>
+<script defer src="./engine/mv-studio-stage-laser-cores.js"></script>
+<script defer src="./engine/mv-studio-moving-burst-simulation.js"></script>
+<script defer src="./engine/mv-studio-stationary-bursts.js"></script>
+<script defer src="./engine/mv-studio-axis-billboard.js"></script>
+<script defer src="./engine/mv-studio-lossy-scale.js"></script>
+<script defer src="./engine/mv-studio-shaft.js"></script>
+<script defer src="./engine/mv-studio-spotlight-area.js"></script>
+<script defer src="./engine/mv-studio-stage-display.js"></script>
+<script defer src="./engine/mv-studio-split.js"></script>
+<script defer src="./engine/mv-studio-physics.js"></script>
+<script defer src="./engine/viewer-constraints.js"></script>
+<script defer src="./engine/mv-studio-member-shadow.js"></script>
+<script defer src="./engine/mv-studio-screen-fade.js"></script>
+<script defer src="./engine/mv-studio-hdr.js"></script>
+<script defer src="./engine/mv-studio-dof.js"></script>
+<script defer src="./engine/mv-studio-flare.js"></script>
+<script defer src="./engine/mv-studio-post.js"></script>
+<script defer src="./engine/mv-studio-camera-depth.js"></script>
+<script defer src="./engine/mv-studio-transparent-sort.js"></script>
+<script defer src="./engine/mv-studio-opaque-sort.js"></script>
+<script defer src="./engine/mv-studio-asset-dump.js"></script>
+<script defer src="./engine/mv-studio-scene.js"></script>
+<script defer src="./engine/mv-studio-playback-clock.js"></script>
+<script defer src="./config.js"></script>
+<script defer src="./hasu-rig.js?v=8"></script>
+<script defer src="./ui-language.js?v=4"></script>
+<script defer src="./app.js?v=16"></script>
+</head>
+<body>
+<header><div class="shell top">
+<a href="./" class="brand"><span aria-hidden="true">♫</span><strong id="brand-label">스쿠스타 MV 뷰어</strong></a>
+<div class="header-options">
+  <span id="background-progress" role="status" hidden></span>
+  <div id="preview-controls">
+    <button type="button" id="preview-mute" aria-label="음소거" aria-pressed="false"></button>
+    <input type="range" id="preview-volume" min="0" max="1" step="0.01" value="0.35" aria-label="미리듣기 음량">
+  </div>
+  <label><span id="language-label" class="sr-only">언어</span><select id="language">
+    <option value="ko">한국어</option><option value="ja">日本語</option><option value="en">English</option>
+  </select></label>
+</div>
+</div></header>
+<main class="shell studio">
+<section id="library" aria-labelledby="library-title">
+  <div class="heading library-heading">
+    <h1 id="library-title" tabindex="-1">곡 목록</h1>
+    <label class="search"><span id="search-label" class="sr-only">곡 또는 유닛 검색</span>
+      <input type="search" id="search" placeholder="곡 또는 유닛 검색">
+    </label>
+  </div>
+  <div class="library-controls">
+    <button id="open-song-filters" type="button" aria-haspopup="dialog">필터</button>
+  </div>
+  <div class="library-deck">
+    <section id="song-preview" class="song-preview" aria-labelledby="preview-title" hidden>
+      <div class="cover preview-cover"><img id="preview-cover" alt=""></div>
+      <div class="preview-details">
+        <p id="preview-artist"></p>
+        <h2 id="preview-title"></h2>
+        <div class="preview-playback">
+          <span id="preview-status" role="status"></span>
+        </div>
+        <button id="open-lineup" type="button">유닛 편성 <span aria-hidden="true">›</span></button>
+      </div>
+    </section>
+    <div class="song-shelf">
+      <div id="songs" class="songs" aria-label="재생할 곡"></div>
+      <p id="library-status" role="status">곡 목록을 불러오는 중…</p>
+    </div>
+  </div>
+</section>
+<section id="song-view" aria-labelledby="title" hidden>
+<nav class="breadcrumbs" aria-label="감상 단계">
+  <button type="button" id="back-library">‹ 곡 목록</button>
+  <button type="button" id="back-lineup" hidden>유닛 편성</button>
+</nav>
+<div class="heading song-heading">
+  <div class="cover heading-cover" aria-hidden="true"><img id="song-cover" alt=""></div>
+  <div><p id="artist"></p><h1 id="title" tabindex="-1"></h1></div>
+</div>
+<section id="watch" aria-label="3D 뮤직비디오" hidden>
+<section class="player" aria-label="3D 뮤직비디오">
+<div id="stage" tabindex="-1">
+  <div id="camera-help" hidden>
+    <section class="camera-help-panel" aria-labelledby="camera-help-title">
+      <button id="camera-help-close" type="button" aria-label="도움말 닫기">×</button>
+      <h2 id="camera-help-title">자유 시점 조작</h2>
+      <ul><li id="camera-help-orbit">좌클릭 드래그로 각도 조절</li>
+      <li id="camera-help-pan">우클릭 드래그로 카메라 이동</li>
+      <li id="camera-help-zoom">마우스 휠로 확대·축소</li></ul>
+    </section>
+  </div>
+  <div id="overlay">
+    <div class="loading-box">
+      <div class="loading-heading">
+        <span id="stage-status" role="status">MV를 준비하는 중…</span>
+        <span id="progress-percent" aria-hidden="true">0%</span>
+      </div>
+      <progress id="mv-progress" aria-label="MV 로딩 진행률" max="100" value="0"></progress>
+      <span id="loading-elapsed">0:00 경과</span>
+    </div>
+  </div>
+</div>
+<div class="controls">
+  <div class="transport">
+    <button id="play" type="button" disabled>
+      <span class="play-icon" aria-hidden="true"></span><span id="play-label">재생</span>
+    </button>
+    <input aria-label="재생 위치" id="timeline" type="range" min="0" max="1" step="0.01" value="0" disabled>
+    <output id="time" for="timeline">0:00 / 0:00</output>
+  </div>
+  <div class="options">
+    <label><span id="volume-label">음량</span> <input id="volume" type="range" min="0" max="1" step="0.01" value="0.75"></label>
+    <button id="camera-reset" type="button" hidden disabled>시점 초기화</button>
+    <button id="camera" type="button" aria-pressed="false" disabled>자유 시점</button>
+    <button id="fullscreen" type="button" disabled>전체 화면</button>
+  </div>
+</div>
+</section>
+<p id="watch-status" role="status"></p>
+</section>
+<section id="lineup-panel" class="lineup" aria-labelledby="lineup-title">
+  <div class="lineup-head">
+    <h2 id="lineup-title">유닛 편성</h2>
+    <button id="reset" type="button" disabled>기본 편성</button>
+  </div>
+  <form id="unit">
+    <div id="slots" aria-label="멤버와 의상 배치"></div>
+    <div class="lineup-footer">
+      <button id="apply" type="submit" disabled>▶ MV 보기</button>
+    </div>
+    <p id="feedback" role="status"></p>
+  </form>
+</section>
+</section>
+</main>
+<dialog id="picker" aria-labelledby="picker-title">
+  <div class="picker-head">
+    <div>
+      <p id="picker-slot"></p>
+      <h2 id="picker-title"></h2>
+    </div>
+    <button id="picker-close" type="button" aria-label="선택 창 닫기">×</button>
+  </div>
+  <div class="picker-tools">
+    <div id="picker-groups" class="filters" aria-label="멤버 그룹"></div>
+    <div id="costume-controls" hidden>
+      <div class="filters"><button type="button" id="costume-own">내 의상</button><button type="button" id="costume-other">다른 멤버 의상</button>
+      <button type="button" id="costume-filter-open" aria-expanded="false">필터</button></div>
+      <div id="costume-filter-members" class="member-checks" hidden></div>
+    </div>
+    <label class="search"><span id="picker-search-label" class="sr-only">선택 항목 검색</span>
+      <input id="picker-search" type="search">
+    </label>
+  </div>
+  <div id="picker-items" class="picker-items"></div>
+  <p id="picker-status" role="status" hidden>조건에 맞는 항목이 없어요.</p>
+</dialog>
+<dialog id="song-filters" aria-labelledby="song-filters-title">
+  <div class="picker-head"><h2 id="song-filters-title">곡 필터</h2>
+  <button id="song-filters-close" type="button" aria-label="닫기">×</button></div>
+  <div class="filter-body">
+    <fieldset id="song-filter-groups"></fieldset><fieldset id="song-filter-kinds"></fieldset>
+    <fieldset id="song-filter-sort"></fieldset><div id="song-filter-members" class="member-checks"></div>
+  </div>
+  <div class="filter-footer"><button id="song-filters-clear" type="button">초기화</button>
+  <button id="song-filters-done" type="button">적용</button></div>
+</dialog>
+<audio id="soundtrack" preload="auto"></audio>
+<audio id="preview-audio" preload="none" loop></audio>
+</body>
+</html>
+

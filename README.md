@@ -1,0 +1,25 @@
+# LLSFAS MV Viewer
+
+브라우저에서 곡을 선택하고 유닛과 의상을 편성해 3D MV를 재생하는 정적 웹 클라이언트입니다.
+
+## 실행
+
+호환되는 데이터 API가 필요합니다. 기본 주소는 각 사용자의 PC에 있는 `http://127.0.0.1:8787`입니다. 게임 데이터, 변환 서버, 계정 정보는 별도로 관리합니다. 웹사이트만 열면 데이터가 없는 PC에서는 재생할 수 없습니다.
+
+1. 데이터 제공 환경에서 API를 실행합니다. 기존 분리형 Windows 설치본에서는 `Start-data.cmd`를 사용합니다.
+2. 이 저장소 루트에서 `python -m http.server 8790 --bind 127.0.0.1`을 실행합니다.
+3. 브라우저에서 [뷰어](http://127.0.0.1:8790/)를 엽니다.
+
+## 원격 데이터 서버
+
+정적 호스팅 시 저장소 루트를 게시합니다. 공용 API를 사용하는 경우 config.js의 dataOrigin을 끝에 슬래시가 없는 HTTPS 서버 주소로 설정합니다. 브라우저에 제공하는 파일에는 비밀 키를 넣지 마세요.
+
+서버에서 뷰어 출처의 CORS 요청과 OPTIONS, GET, HEAD, POST, Content-Type, Range를 허용해야 합니다. 미디어는 바이트 범위 요청을 지원해야 합니다.
+
+- GET /api/catalog 및 /api/song/{id}로 곡과 편성 정보를 받습니다.
+- POST /api/performance는 song과 lineup을 받아 프로젝트 JSON 또는 진행 상황과 ready 이벤트를 포함한 NDJSON을 반환합니다.
+- /api/mv-studio/media/, /api/hasu/, /api/cover/, /api/icon/, /api/preview/에서 재생 리소스를 가져옵니다.
+
+## 사용한 코드
+
+[MV Studio](https://github.com/tagundo/SIFAS-MODDING-HELPING-TOOLS/tree/28282e0d49cf53b082010e9ec194439e0ae1c9d4) 기반 브라우저 렌더러를 사용합니다. Three.js와 fflate의 라이선스는 engine/vendor에 포함됩니다.

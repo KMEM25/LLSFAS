@@ -1,0 +1,321 @@
+(() => {
+  "use strict";
+
+  // The two GLB exporters use different joint names and bind axes.
+  const sourceNames = {
+    Hips: "Hips", Spine: "Spine", Chest: "Spine1", UpperChest: "Spine2", Neck: "Neck", Head: "Head",
+  };
+  for (const side of ["Left", "Right"]) {
+    for (const [human, source] of Object.entries({
+      UpperLeg: "UpLeg", LowerLeg: "Leg", Foot: "Foot", Toes: "ToeBase",
+      Shoulder: "Shoulder", UpperArm: "Arm", LowerArm: "ForeArm", Hand: "Hand",
+    })) sourceNames[side + human] = side + source;
+    for (const finger of ["Thumb", "Index", "Middle", "Ring", "Little"]) {
+      for (const [index, joint] of ["Proximal", "Intermediate", "Distal"].entries()) {
+        sourceNames[side + finger + joint] = side + "Hand" + (finger === "Little" ? "Pinky" : finger) + (index + 1);
+      }
+    }
+  }
+
+  function joints(root, original) {
+    const result = new Map();
+    root.traverse((node) => {
+      if (node.isBone) result.set(original ? node.userData.originalName || node.name : node.name, node);
+    });
+    return result;
+  }
+
+  function jointDepth(node) {
+    let depth = 0;
+    for (; node.parent; node = node.parent) depth++;
+    return depth;
+  }
+
+  function load(T, url) {
+    const loader = new T.GLTFLoader();
+    loader.register((parser) => {
+      const morphs = new Set((parser.json.meshes || []).flatMap((mesh) => mesh.primitives
+        .flatMap((primitive) => (primitive.targets || []).flatMap((target) => Object.values(target)))));
+      const loadAccessor = parser.loadAccessor.bind(parser);
+      parser.loadAccessor = (index) => {
+        const accessor = parser.json.accessors[index];
+        // The Fes×LIVE exporter uses zero-filled accessors for empty morph targets.
+        // r128 interprets those as missing Draco data, so supply their glTF zero values.
+        if (morphs.has(index) && accessor.bufferView === undefined && accessor.sparse === undefined &&
+            accessor.componentType === 5126 && accessor.type === "VEC3") {
+          return Promise.resolve(new T.BufferAttribute(new Float32Array(accessor.count * 3), 3));
+        }
+        return loadAccessor(index);
+      };
+      return {name: "HasunosoraEmptyMorphTargets"};
+    });
+    return loader.loadAsync(url);
+  }
+
+  const vowels = ["lip_close", "lip_a", "lip_i", "lip_u", "lip_e", "lip_o"];
+  const eyeCues = {
+    Close: [1, 1, 0], Closish: [.55, .55, 0], Close_Smile: [1, 1, 1],
+    Tightly: [1, 1, 0], WinkL: [1, 0, 0], WinkR: [0, 1, 0],
+    Open: [0, 0, 0], WideOpen: [0, 0, 0],
+  };
+
+  // Reproduce the reader's short close/open blink on the song clock so seeks
+  // and pauses show the same pose. Each slot has a different phase.
+  function blinkAt(seed, time) {
+    const interval = 4;
+    const slot = Math.floor(time / interval);
+    for (const index of [slot, slot - 1]) {
+      let hash = Math.imul(index ^ Math.imul(seed, 0x9e3779b1), 0x85ebca6b);
+      hash = Math.imul(hash ^ (hash >>> 16), 0xc2b2ae35);
+      const offset = ((hash ^ (hash >>> 16)) >>> 0) / 4294967296 * 3.7;
+      const elapsed = time - index * interval - offset;
+      if (elapsed >= 0 && elapsed < .2) return 1 - Math.abs(elapsed - .1) / .1;
+    }
+    return 0;
+  }
+
+  function vowelIndex(event) {
+    const label = String(event.label || "").trim().toLowerCase();
+    const named = /^([aiueonm])(?:[2-9])?$/.exec(label);
+    if (named) return Math.max(0, vowels.indexOf("lip_" + named[1]));
+    if (event.index === 13) return 4;
+    return event.index >= 1 && event.index <= 5 ? event.index : -1;
+  }
+
+  function faceRig(model, definition, events, seed) {
+    const normal = definition?.mouth?.expression_normal;
+    if (!normal) return null;
+    const targets = new Map(), managed = new Set();
+    model.traverse((mesh) => {
+      for (const [name, index] of Object.entries(mesh.morphTargetDictionary || {})) {
+        if (!mesh.morphTargetInfluences) continue;
+        if (!targets.has(name)) targets.set(name, []);
+        targets.get(name).push({mesh, index, side: /_L$/i.test(name) ? 0 : /_R$/i.test(name) ? 1 : 2});
+      }
+    });
+    const compile = (pose) => Object.entries(pose || {}).flatMap(([name, intensity]) =>
+      (targets.get(name) || []).map((target) => {
+        managed.add(target);
+        return [target, intensity / 100];
+      }));
+    function style(key) {
+      const mouth = definition.mouth[key] || normal;
+      const face = definition.face?.[key] || definition.face?.expression_normal;
+      return {
+        mouth: vowels.map((label) => compile(mouth.clips[mouth.params.indexOf(label)])),
+        open: compile(face?.open), blink: compile(face?.blink || definition.face?.expression_normal?.blink),
+      };
+    }
+    const plain = style("expression_normal"), smile = style("expression_smile"), laugh = style("expression_laught");
+    const sources = events.flatMap((event) => {
+      if (event.kind === "eyes" && eyeCues[event.label]) return [{event, eye: eyeCues[event.label]}];
+      if (event.kind !== "mouth") return [];
+      const vowel = vowelIndex(event);
+      if (vowel >= 0) return [{event, vowel}];
+      if (event.index === 7 || event.index === 8) return [{event, expression: event.index}];
+      return [];
+    }).sort((a, b) => a.event.start - b.event.start);
+    const blend = new Float32Array(vowels.length);
+    function draw(rows, strength, poseWeight = 1) {
+      if (poseWeight <= 0) return;
+      for (const [{mesh, index, side}, value] of rows) {
+        mesh.morphTargetInfluences[index] += value * poseWeight * strength[side];
+      }
+    }
+    return (time) => {
+      blend.fill(0);
+      let left = 0, right = 0, smileWeight = 0, laughWeight = 0;
+      for (const source of sources) {
+        const event = source.event;
+        if (event.start > time) break;
+        if (time > event.start + event.duration) continue;
+        const weight = window.ViewerMotionTimeline.weight(event, time);
+        if (source.eye) {
+          const [l, r, smileEye] = source.eye;
+          left = Math.max(left, l * weight);
+          right = Math.max(right, r * weight);
+          laughWeight = Math.max(laughWeight, smileEye * weight);
+        } else if (source.expression) {
+          if (source.expression === 7) smileWeight = Math.max(smileWeight, weight);
+          else laughWeight = Math.max(laughWeight, weight);
+        } else {
+          blend[source.vowel] += weight;
+        }
+      }
+      const blink = left || right ? 0 : blinkAt(seed, time);
+      left = Math.max(left, blink);
+      right = Math.max(right, blink);
+      const both = Math.min(left, right);
+      const closed = [left, right, both], opened = [1 - left, 1 - right, 1 - both];
+      const total = blend.reduce((sum, value) => sum + value, 0);
+      blend[0] += Math.max(0, 1 - total);
+      const combined = Math.max(1, smileWeight + laughWeight);
+      for (const target of managed) target.mesh.morphTargetInfluences[target.index] = 0;
+      for (const [look, amount] of [[plain, Math.max(0, 1 - smileWeight - laughWeight)],
+        [smile, smileWeight / combined], [laugh, laughWeight / combined]]) {
+        draw(look.open, opened, amount);
+        draw(look.blink, closed, amount);
+        for (const [index, track] of look.mouth.entries()) {
+          draw(track, [1, 1, 1], amount * blend[index] / Math.max(1, total));
+        }
+      }
+    };
+  }
+
+  function prepareMeshes(T, model, originals) {
+    // The native slot keeps receiving live cues and restores its own defaults
+    // between cues. Share those uniforms so both models follow the same hold.
+    const native = originals.flatMap(node => [].concat(node.material))
+      .map(material => material?.uniforms)
+      .find(uniforms => uniforms?.uAmbientColor && uniforms.uTintColor && uniforms.uMainTex);
+    const oldMaterials = new Set();
+    const shaded = new Map();
+    const ambient = {value: new T.Vector4(0, 0, 0, 0)};
+    const tint = {value: new T.Vector4(1, 1, 1, 0)};
+    // SIFAS applies member lighting once, in gamma space, before bloom.
+    function setColor(uniform, value, fallbackAlpha) {
+      if (!value) {
+        uniform.value.set(1, 1, 1, fallbackAlpha);
+        return;
+      }
+      uniform.value.fromArray(value);
+    }
+    function useStageLighting(material) {
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.hasuAmbient = native?.uAmbientColor || ambient;
+        shader.uniforms.hasuTint = native?.uTintColor || tint;
+        shader.fragmentShader = "uniform vec4 hasuAmbient;\nuniform vec4 hasuTint;\n" + shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace("#include <encodings_fragment>", [
+          "gl_FragColor.rgb = LinearTosRGB(gl_FragColor).rgb;",
+          "gl_FragColor.rgb = mix(gl_FragColor.rgb, hasuAmbient.rgb, hasuAmbient.a);",
+          "gl_FragColor.rgb *= mix(vec3(1.0), hasuTint.rgb, hasuTint.a);",
+          "gl_FragColor.rgb = max(gl_FragColor.rgb, vec3(0.0));",
+        ].join("\n"));
+      };
+      material.customProgramCacheKey = () => "hasu-mv-stage-lighting";
+    }
+    model.traverse((node) => {
+      if (node.userData.active === false || /^(EyeLens|EyeShadow)(?:_|$)/.test(node.name)) node.visible = false;
+      if (node.isSkinnedMesh) node.frustumCulled = false;
+      if (!node.isMesh) return;
+      node.castShadow = true;
+      node.receiveShadow = true;
+      const cache = shaded;
+      const adjust = (source) => {
+        if (!node.visible) return source;
+        if (!cache.has(source)) {
+          const config = {name: source.name, map: source.map, color: source.color, side: source.side,
+            skinning: !!node.isSkinnedMesh, morphTargets: !!source.morphTargets,
+            morphNormals: !!source.morphNormals,
+            alphaTest: source.alphaTest, transparent: source.transparent, opacity: source.opacity,
+            depthWrite: source.depthWrite, vertexColors: source.vertexColors};
+          const material = new T.MeshBasicMaterial(config);
+          if (/EyeHi|Highlight/i.test(source.name)) {
+            material.transparent = true;
+            material.blending = T.AdditiveBlending;
+            material.opacity *= .75;
+            material.depthWrite = false;
+          }
+          useStageLighting(material);
+          oldMaterials.add(source);
+          cache.set(source, material);
+        }
+        return cache.get(source);
+      };
+      node.material = Array.isArray(node.material) ? node.material.map(adjust) : adjust(node.material);
+    });
+    model.traverse((node) => {
+      if (node.isMesh) for (const material of [].concat(node.material)) oldMaterials.delete(material);
+    });
+    for (const source of oldMaterials) source.dispose();
+    return (lighting) => {
+      if (native) return;
+      setColor(ambient, lighting?.ambient, 0);
+      if (lighting?.tint) setColor(tint, lighting.tint, 0);
+      else tint.value.set(1, 1, 1, 0);
+    };
+  }
+
+  function create(T, sourceRoot, model, avatar, face, events, slot = 1) {
+    const source = joints(sourceRoot, true), target = joints(model, false);
+    const names = { ...Object.fromEntries(Object.entries(avatar.bones || {}).map(([humanoid, index]) =>
+      [humanoid, avatar.nodes?.[index]?.name])), ...model.userData.humanoidBones };
+    const originals = [];
+    sourceRoot.traverse((node) => { if (node.isMesh) originals.push(node); });
+    sourceRoot.add(model);
+    sourceRoot.updateWorldMatrix(true, true);
+    const rootQ = new T.Quaternion(), invRoot = new T.Quaternion(), q = new T.Quaternion();
+    sourceRoot.getWorldQuaternion(rootQ);
+    invRoot.copy(rootQ).invert();
+    const pairs = [];
+    for (const [human, name] of Object.entries(sourceNames)) {
+      const from = source.get(name), to = target.get(names[human]);
+      if (!from || !to) continue;
+      const sourceInverse = from.getWorldQuaternion(new T.Quaternion()).premultiply(invRoot).invert();
+      const targetRest = to.getWorldQuaternion(new T.Quaternion()).premultiply(invRoot);
+      pairs.push({human, from, to, sourceInverse, targetRest});
+    }
+    pairs.sort((a, b) => jointDepth(a.to) - jointDepth(b.to));
+    // Match segment directions in root space before applying the animated
+    // world rotation delta. The source rests in A-pose, the target in T-pose.
+    const byName = new Map(pairs.map(pair => [pair.human, pair]));
+    function segment(start, end, key) {
+      return end[key].getWorldPosition(new T.Vector3())
+        .sub(start[key].getWorldPosition(new T.Vector3())).applyQuaternion(invRoot);
+    }
+    let legRatio = 1;
+    for (const side of ["Left", "Right"]) {
+      for (const chain of [["Shoulder", "UpperArm", "LowerArm", "Hand"], ["UpperLeg", "LowerLeg", "Foot"]]) {
+        for (let i = 1; i < chain.length; i++) {
+          const start = byName.get(side + chain[i - 1]), end = byName.get(side + chain[i]);
+          if (!start || !end) continue;
+          const correction = new T.Quaternion().setFromUnitVectors(
+            segment(start, end, "to").normalize(), segment(start, end, "from").normalize());
+          start.targetRest.premultiply(correction);
+          // World-space rotations bypass inheritance, including at the wrist.
+          if (chain[i] === "Hand") {
+            for (const pair of pairs) {
+              if (pair === end || (pair.human.startsWith(side) && /Proximal|Intermediate|Distal/.test(pair.human))) {
+                pair.targetRest.premultiply(correction);
+              }
+            }
+          }
+        }
+      }
+      const thigh = byName.get(side + "UpperLeg"), ankle = byName.get(side + "Foot");
+      if (thigh && ankle) legRatio = segment(thigh, ankle, "to").length() / segment(thigh, ankle, "from").length();
+    }
+    const hips = pairs.find((pair) => pair.human === "Hips");
+    if (!hips || pairs.length < 19) throw new Error("The selected Hasunosora costume is missing compatible humanoid joints.");
+    for (const node of originals) node.layers.disableAll();
+    const setLighting = prepareMeshes(T, model, originals);
+
+    const rootTransform = new T.Matrix4();
+    const inverseParent = new T.Matrix4();
+    const sourceRest = sourceRoot.worldToLocal(hips.from.getWorldPosition(new T.Vector3()));
+    const targetRest = sourceRoot.worldToLocal(hips.to.getWorldPosition(new T.Vector3()));
+    const localHip = new T.Vector3(), rotation = new T.Quaternion(), parent = new T.Quaternion();
+    const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
+    const sampleFace = faceRig(model, face, events || [], slot);
+
+    return { setLighting, update(time) {
+      sourceRoot.updateWorldMatrix(true, true);
+      rootTransform.copy(sourceRoot.matrixWorld).invert();
+      hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
+      localHip.y *= heightRatio;
+      localHip.add(targetRest).applyMatrix4(sourceRoot.matrixWorld);
+      hips.to.parent.updateWorldMatrix(true, false);
+      inverseParent.copy(hips.to.parent.matrixWorld).invert();
+      hips.to.position.copy(localHip.applyMatrix4(inverseParent));
+      for (const {from, to, sourceInverse, targetRest} of pairs) {
+        from.getWorldQuaternion(q);
+        rotation.copy(q).multiply(sourceInverse).multiply(targetRest);
+        to.parent.getWorldQuaternion(parent).invert();
+        to.quaternion.copy(parent.multiply(rotation)).normalize();
+      }
+      sampleFace?.(time);
+    } };
+  }
+
+  window.HasunosoraRig = { create, load };
+})();

@@ -1,0 +1,1132 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const audio = $("soundtrack");
+const previewAudio = $("preview-audio");
+const previewVolume = $("preview-volume");
+const previewMute = $("preview-mute");
+try {
+  const saved = JSON.parse(localStorage.getItem("mv-preview-sound"));
+  if (saved?.volume > 0 && saved.volume <= 1) previewVolume.value = saved.volume;
+  previewAudio.muted = saved?.muted === true;
+} catch {}
+previewAudio.volume = Number(previewVolume.value);
+function syncPreviewSound() {
+  previewVolume.value = previewAudio.muted ? 0 : previewAudio.volume;
+  previewVolume.setAttribute("aria-label", tr("미리듣기 음량"));
+  previewMute.textContent = previewAudio.muted ? "🔇" : previewAudio.volume < .5 ? "🔉" : "🔊";
+  previewMute.title = tr(previewAudio.muted ? "음소거 해제" : "음소거");
+  previewMute.setAttribute("aria-label", tr("음소거"));
+  previewMute.setAttribute("aria-pressed", String(previewAudio.muted));
+  try {
+    localStorage.setItem("mv-preview-sound", JSON.stringify({volume: previewAudio.volume, muted: previewAudio.muted}));
+  } catch {}
+}
+previewVolume.addEventListener("input", () => {
+  const level = Number(previewVolume.value);
+  previewAudio.muted = level === 0;
+  if (level > 0) previewAudio.volume = level;
+  syncPreviewSound();
+});
+previewMute.addEventListener("click", () => {
+  previewAudio.muted = !previewAudio.muted;
+  syncPreviewSound();
+});
+syncPreviewSound();
+const songKinds = { group: "그룹곡", unit: "유닛곡", solo: "솔로곡" };
+const rinaId = 209;
+const songFilters = { groups: new Set(), kinds: new Set(), singers: new Set(), titleOrder: false };
+const costumeOwners = new Set();
+const clock = window.MVStudioPlaybackClock.create();
+const storageKey = "sifas-mv-lineup-v2";
+let catalog, members, costumes, song, previewSong, scene, project;
+let previewPlayback;
+let memberGroupFilter = 0;
+let draft = [];
+let picker = null;
+let loadedKey;
+let songRequest;
+let preparation;
+let warmup;
+let warmTarget;
+let warmPercent = 0;
+const warmedProjects = new Map();
+const warmedSongs = new Set();
+const warmedFiles = new Set();
+let busy = false;
+let playing = false;
+let animation = 0;
+let playhead = 0;
+let orbit = false;
+let cameraHelpShown = false;
+let cameraHelpTimer;
+let visibleSongs = [];
+try { cameraHelpShown = localStorage.getItem("sifas-camera-help") === "shown"; } catch {}
+
+function feedback(message, error = false) {
+  const status = $($("watch").hidden ? "feedback" : "watch-status");
+  status.textContent = tr(message);
+  status.classList.toggle("error", error);
+}
+
+async function api(path, options) {
+  const response = await fetch(dataUrl(path), options);
+  const result = JSON.parse(await response.text(), resolveAsset);
+  if (!response.ok) throw new Error((language === "ko" && result.error) || tr("요청을 처리하지 못했습니다."));
+  return result;
+}
+
+async function readPerformance(songId, lineup, signal, onProgress, priority = "auto") {
+  const response = await fetch(dataUrl("/api/performance"), {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    body: JSON.stringify({ song: songId, lineup }), signal, priority,
+  });
+  if (!response.ok || !response.headers.get("Content-Type")?.includes("application/x-ndjson")) {
+    const result = JSON.parse(await response.text(), resolveAsset);
+    if (!response.ok) throw new Error((language === "ko" && result.error) || tr("편성을 불러오지 못했습니다."));
+    return result;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error(tr("MV 준비 중 서버 연결이 끊겼습니다."));
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const event = JSON.parse(buffer.slice(0, newline), resolveAsset);
+        buffer = buffer.slice(newline + 1);
+        if (event.type === "ready") return event.project;
+        if (event.type === "error") throw new Error(language === "ko" ? event.error : tr("3D 무대를 불러오지 못했습니다."));
+        onProgress(event);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+function cancelWarmup() {
+  if (!warmup) return;
+  clearTimeout(warmup.timer);
+  warmup.controller.abort();
+  warmup = undefined;
+}
+
+function setWarmProgress(item, percent) {
+  warmTarget = item;
+  warmPercent = percent;
+  const badge = $("background-progress");
+  badge.hidden = !item;
+  badge.textContent = item ? tr("백그라운드 {n}%", {n: percent}) : "";
+  badge.title = item ? localTitle(item) : "";
+}
+
+function warmCandidates(item, skipCurrent = false) {
+  if (!item) return [];
+  const index = Math.max(0, visibleSongs.findIndex(({id}) => id === item.id));
+  const next = visibleSongs.slice(index + 1).concat(visibleSongs.slice(0, index));
+  return (skipCurrent ? next : [item, ...next]).slice(0, skipCurrent ? 3 : 4);
+}
+
+function scheduleWarmup(item, skipCurrent = false) {
+  cancelWarmup();
+  if (!item || navigator.connection?.saveData) {
+    setWarmProgress(null, 0);
+    return;
+  }
+  const queue = warmCandidates(item, skipCurrent).filter(({id}) => !warmedSongs.has(id));
+  if (!queue.length) {
+    setWarmProgress(item, 100);
+    return;
+  }
+  warmNext(queue);
+}
+
+function warmNext(queue) {
+  const [item, ...rest] = queue;
+  if (!item) return;
+  const controller = new AbortController();
+  const pending = { id: item.id, controller, events: [] };
+  setWarmProgress(item, 0);
+  pending.timer = setTimeout(() => {
+    pending.promise = (async () => {
+      const info = await api("/api/song/" + item.id, { signal: controller.signal, priority: "low" });
+      const lineup = storedLineup(info);
+      pending.key = lineupKey(item.id, lineup);
+      const next = await readPerformance(item.id, lineup, controller.signal, (event) => {
+        if (pending.report) pending.report(event);
+        else if (event.type !== "heartbeat") pending.events.push(event);
+      }, "low");
+      if (controller.signal.aborted) return undefined;
+      warmedProjects.set(pending.key, next);
+      while (warmedProjects.size > 4) warmedProjects.delete(warmedProjects.keys().next().value);
+      return next;
+    })().catch(() => undefined);
+    pending.promise.then(async (next) => {
+      if (next && !pending.report && !controller.signal.aborted) {
+        const complete = await warmMedia(next, controller.signal, (percent) => {
+          if (warmup === pending) setWarmProgress(item, percent);
+        });
+        if (complete) warmedSongs.add(item.id);
+      }
+      if (warmup !== pending || pending.report) return;
+      warmup = undefined;
+      if (rest.length) warmNext(rest);
+      else if (!warmedSongs.has(item.id)) setWarmProgress(null, 0);
+    });
+  }, 700);
+  warmup = pending;
+}
+
+async function warmMedia(next, signal, update) {
+  const media = new Set(JSON.stringify(next).match(/\/api\/(?:mv-studio\/media\/[a-f0-9]{16,64}\.[a-z0-9]+|hasu\/(?:model|avatar|face)\/\d{10}\.(?:glb|json))/g));
+  const urls = [...media].map(dataUrl).filter((url) => !warmedFiles.has(url));
+  const options = {signal, priority: "low"};
+  let total = 0;
+  let loaded = 0;
+  try {
+    for (let index = 0; index < urls.length; index += 4) {
+      const sizes = await Promise.all(urls.slice(index, index + 4).map(async (url) => {
+        const response = await fetch(url, {...options, method: "HEAD"});
+        if (!response.ok) throw new Error("Media unavailable");
+        return Number(response.headers.get("Content-Length")) || 0;
+      }));
+      total += sizes.reduce((sum, size) => sum + size, 0);
+    }
+    for (const url of urls) {
+      const response = await fetch(url, options);
+      if (!response.ok) return false;
+      await response.body?.pipeTo(new WritableStream({write(chunk) {
+        loaded += chunk.byteLength;
+        if (total) update(Math.min(99, Math.floor(100 * loaded / total)));
+      }}), {signal});
+      warmedFiles.add(url);
+    }
+    update(100);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function lineupKey(id, lineup) {
+  return JSON.stringify([id, lineup]);
+}
+
+async function loadPerformance(id, lineup, signal, report) {
+  const key = lineupKey(id, lineup);
+  if (warmedProjects.has(key)) return warmedProjects.get(key);
+  const pending = warmup;
+  if (pending?.key === key) {
+    const cancel = () => pending.controller.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      for (const event of pending.events) report(event);
+      pending.events.length = 0;
+      pending.report = report;
+      const next = await pending.promise;
+      if (next) return next;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      pending.report = undefined;
+    }
+  }
+  cancelWarmup();
+  signal.throwIfAborted();
+  return readPerformance(id, lineup, signal, report);
+}
+
+function loadAudio(url, signal) {
+  return new Promise((resolve, reject) => {
+    const finish = (error) => {
+      clearTimeout(timeout);
+      audio.removeEventListener("canplay", ready);
+      audio.removeEventListener("error", failed);
+      signal.removeEventListener("abort", aborted);
+      if (error) reject(error);
+      else resolve();
+    };
+    const ready = () => finish();
+    const failed = () => finish(new Error(tr("브라우저에서 음원을 불러오지 못했습니다.")));
+    const aborted = () => finish(signal.reason);
+    const timeout = setTimeout(failed, 30000);
+    audio.addEventListener("canplay", ready, { once: true });
+    audio.addEventListener("error", failed, { once: true });
+    signal.addEventListener("abort", aborted, { once: true });
+    audio.src = url;
+    if (signal.aborted) aborted();
+    else if (audio.readyState >= audio.HAVE_FUTURE_DATA) ready();
+  });
+}
+
+function loadingProgress() {
+  const started = performance.now();
+  let percent = 0, base = false, steps = [];
+  let currentScope;
+  const status = $("stage-status");
+  const labels = {
+    resolve: "곡 데이터 확인 중", timeline: "안무와 카메라 준비 중", stage: "무대 준비 중",
+    effect: "무대 효과 준비 중", props: "무대 소품 준비 중", audio: "음원 준비 중", finish: "MV 구성 확인 중",
+  };
+  const meter = $("mv-progress");
+  const number = $("progress-percent");
+  function elapsed() {
+    const text = tr("{time} 경과", {time: formatTime((performance.now() - started) / 1000)});
+    if ($("loading-elapsed").textContent !== text) $("loading-elapsed").textContent = text;
+  }
+  function update(value, label) {
+    percent = Math.max(percent, Math.min(100, Math.floor(value)));
+    meter.value = percent;
+    number.textContent = percent + "%";
+    if (status.textContent !== tr(label)) status.textContent = tr(label);
+  }
+  function phaseFraction(event) {
+    const fraction = event.total > 0 ? Math.min(1, (event.done || 0) / event.total) : 0;
+    const phases = {
+      bundle: [.08, .16], tracks: [.25, .24], effects: [.52, .45],
+      motion: [.08, .18], textures: [.28, .28], animation: [.58, .39],
+    };
+    const [from, span] = phases[event.phase] || [.12, .78];
+    return from + span * fraction;
+  }
+  function eventReceived(event) {
+    if (event.type === "heartbeat") return;
+    if (event.type === "waiting") { update(0, "준비 순서를 기다리는 중"); return; }
+    if (event.type === "retry") { update(percent, "같은 곡의 다른 무대를 확인하는 중"); return; }
+    const forBase = event.scope === "base";
+    base ||= forBase;
+    const start = forBase ? 4 : base ? 36 : 4;
+    const end = forBase ? 35 : 86;
+    if (event.type === "checking") {
+      update(start, forBase ? "공통 무대와 음원 캐시 확인 중" : "저장된 편성 확인 중");
+      return;
+    }
+    if (event.type === "cached") {
+      update(end, forBase ? "저장된 무대와 음원을 찾았어요" : "저장된 편성을 찾았어요");
+      return;
+    }
+    if (event.type === "plan") {
+      currentScope = event.scope;
+      steps = event.steps.map((step) => ({ ...step, fraction: 0 }));
+      return;
+    }
+    if (event.type !== "progress" || currentScope !== event.scope) return;
+    const step = steps.find((value) => value.id === event.step && value.index === event.index);
+    if (!step) return;
+    if (["done", "cached", "skipped", "failed"].includes(event.state)) step.fraction = 1;
+    else if (event.phase) step.fraction = Math.max(step.fraction, phaseFraction(event));
+    const total = steps.reduce((sum, value) => sum + value.w, 0);
+    const complete = steps.reduce((sum, value) => sum + value.w * value.fraction, 0);
+    const label = step.id === "member"
+      ? tr("멤버·의상 준비 중 · {index}/{total}", {index: step.index, total: step.of})
+      : labels[step.id] || "MV 준비 중";
+    update(start + (end - start) * (total ? complete / total : 0), label);
+  }
+  update(0, "연결 중");
+  elapsed();
+  const timer = setInterval(elapsed, 250);
+  return { update, eventReceived, stop: () => clearInterval(timer) };
+}
+
+function setCover(image, id) {
+  image.hidden = false;
+  image.onerror = () => { image.hidden = true; };
+  image.src = dataUrl("/api/cover/" + id);
+}
+
+function stopSongPreview() {
+  previewPlayback = undefined;
+  if (previewAudio.hasAttribute("src")) {
+    previewAudio.pause();
+    previewAudio.removeAttribute("src");
+    previewAudio.load();
+  }
+  $("preview-status").textContent = "";
+}
+
+function playSongPreview(item) {
+  if (previewPlayback?.id === item.id) return;
+  const playback = { id: item.id };
+  previewPlayback = playback;
+  $("preview-status").textContent = tr("미리듣기 준비 중…");
+  previewAudio.src = dataUrl("/api/preview/" + item.id + ".mp3");
+  previewAudio.play().then(() => {
+    if (previewPlayback === playback) $("preview-status").textContent = tr("미리듣기 재생 중");
+  }).catch((error) => {
+    if (previewPlayback !== playback) return;
+    stopSongPreview();
+    if (error.name !== "NotAllowedError") $("preview-status").textContent = tr("이 곡의 미리듣기를 불러오지 못했습니다.");
+  });
+}
+
+function artistLabel(item) {
+  return item.kind === "solo" && item.singers?.length === 1 && members.has(item.singers[0])
+    ? localName(members.get(item.singers[0])) : tr(item.artist);
+}
+
+function preview(item) {
+  if (item?.id !== previewSong?.id) {
+    stopSongPreview();
+    scheduleWarmup(item);
+  }
+  previewSong = item;
+  $("song-preview").hidden = !item;
+  if (!item) return;
+  $("preview-title").textContent = localTitle(item);
+  $("preview-artist").textContent = [artistLabel(item), tr(songKinds[item.kind]), item.slots && tr("멤버 {n}인", {n: item.slots})]
+    .filter(Boolean).join(" · ");
+  setCover($("preview-cover"), item.id);
+  for (const card of $("songs").children) {
+    card.setAttribute("aria-pressed", String(Number(card.dataset.song) === item.id));
+  }
+}
+
+function renderSongs() {
+  const query = $("search").value.trim().toLocaleLowerCase();
+  const { groups, kinds, singers, titleOrder } = songFilters;
+  const songs = catalog.songs.filter((item) => (!groups.size || groups.has(item.group))
+    && (!kinds.size || kinds.has(item.kind))
+    && (!singers.size || item.singers.some((member) => singers.has(member)))
+    && [...Object.values(item.titles || {}), item.title, item.artist, artistLabel(item)].join(" ").toLocaleLowerCase().includes(query));
+  const sortTitles = new Intl.Collator(language, { sensitivity: "base", numeric: true });
+  songs.sort((a, b) => (titleOrder ? 0 : a.group - b.group)
+    || sortTitles.compare(localTitle(a), localTitle(b)) || a.id - b.id);
+  visibleSongs = songs;
+  const cards = songs.map((item) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "song-card";
+    card.dataset.song = item.id;
+    const cover = document.createElement("span");
+    cover.className = "cover";
+    cover.style.setProperty("--cover-accent", ["", "#a67cce", "#527dc0", "#9e5879"][item.group]);
+    const image = new Image();
+    image.alt = "";
+    image.loading = "lazy";
+    setCover(image, item.id);
+    cover.append(image);
+    const meta = document.createElement("span");
+    meta.className = "song-meta";
+    const title = document.createElement("strong");
+    title.textContent = localTitle(item);
+    const artist = document.createElement("span");
+    artist.textContent = [artistLabel(item), item.slots && tr("멤버 {n}인", {n: item.slots})].filter(Boolean).join(" · ");
+    meta.append(title, artist);
+    card.append(cover, meta);
+    card.addEventListener("click", () => {
+      preview(item);
+      playSongPreview(item);
+    });
+    return card;
+  });
+  $("songs").replaceChildren(...cards);
+  const focused = songs.find((item) => item.id === previewSong?.id);
+  preview(focused || songs[0]);
+  $("library-status").textContent = cards.length ? tr("{n}곡", {n: cards.length}) : tr("조건에 맞는 곡이 없어요.");
+}
+
+function showStep(step) {
+  if (step !== "library") stopSongPreview();
+  if (step !== "watch") hideCameraHelp();
+  $("preview-controls").hidden = step !== "library";
+  $("library").hidden = step !== "library";
+  $("song-view").hidden = step === "library";
+  $("lineup-panel").hidden = step !== "lineup";
+  $("watch").hidden = step !== "watch";
+  $("back-lineup").hidden = step !== "watch";
+  scene?.setVisible(step === "watch" && !document.hidden);
+  syncControls();
+}
+
+function clearPlayback(keepScene = false) {
+  if (preparation) keepScene = false;
+  preparation?.abort();
+  preparation = undefined;
+  stop();
+  setViewportFullscreen(false);
+  if (!keepScene) {
+    audio.removeAttribute("src");
+    audio.load();
+    scene?.dispose();
+    scene = undefined;
+    project = undefined;
+    loadedKey = undefined;
+  }
+  playhead = 0;
+  busy = false;
+  updateTime();
+}
+
+async function selectSong(item) {
+  if (songRequest) songRequest.abort();
+  const request = new AbortController();
+  songRequest = request;
+  $("open-lineup").disabled = true;
+  let info;
+  try {
+    info = await api("/api/song/" + item.id, { signal: request.signal });
+  } catch (error) {
+    if (!request.signal.aborted) $("library-status").textContent = error.message || tr("편성을 불러오지 못했습니다.");
+  } finally {
+    if (songRequest === request) {
+      songRequest = undefined;
+      $("open-lineup").disabled = false;
+    }
+  }
+  if (!info || request.signal.aborted || previewSong?.id !== item.id) return;
+  clearPlayback();
+  song = info;
+  updateSongHeading();
+  setCover($("song-cover"), item.id);
+  $("feedback").textContent = "";
+  renderLineup(storedLineup());
+  showStep("lineup");
+  $("title").focus();
+}
+
+function updateSongHeading() {
+  if (!song) return;
+  $("title").textContent = localTitle(song);
+  $("artist").textContent = `${artistLabel(song)} · ${tr("멤버 {n}인", {n: song.default.length})}`;
+}
+
+function iconImage(kind, item) {
+  const frame = document.createElement("span");
+  frame.className = "icon-image";
+  const fallback = document.createElement("span");
+  fallback.className = "icon-fallback";
+  fallback.setAttribute("aria-hidden", "true");
+  fallback.textContent = item.name.split(/\s+/).at(-1)?.slice(0, 2) || "♪";
+  const image = new Image();
+  image.alt = "";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.onerror = () => {
+    if (kind === "costume" && item.member && !image.dataset.fallback) {
+      image.dataset.fallback = "true";
+      image.src = dataUrl(members.get(item.member)?.icon || `/api/icon/member/${item.member}?v=2`);
+      return;
+    }
+    image.hidden = true;
+  };
+  image.src = dataUrl(item.icon || `/api/icon/${kind}/${item.id}${kind === "member" ? "?v=2" : ""}`);
+  frame.append(fallback, image);
+  return frame;
+}
+
+function slotButton(kind, item, index) {
+  const label = kind === "member" ? "멤버" : "의상";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "slot-icon";
+  button.id = `${kind}-${index + 1}`;
+  button.setAttribute("aria-label", `슬롯 ${index + 1} ${label} 선택 · ${localName(item)}`);
+  button.setAttribute("aria-haspopup", "dialog");
+  const name = document.createElement("span");
+  name.className = "slot-name";
+  name.textContent = localName(item);
+  button.append(iconImage(kind, item), name);
+  button.addEventListener("click", () => openPicker(index, kind));
+  return button;
+}
+
+function slotControls(slot, index) {
+  const section = document.createElement("section");
+  section.className = "slot";
+  section.classList.toggle("center-slot", Boolean(song.center[index]));
+  const title = document.createElement("h3");
+  title.textContent = tr("슬롯 {n}", {n: index + 1}) + (song.center[index] ? " · " + tr("센터") : "");
+  const member = members.get(slot.member);
+  const costume = costumes.get(slot.costume);
+  section.style.setProperty("--member", member.color);
+  section.append(title, slotButton("member", member, index),
+                 slotButton("costume", costume, index));
+  if (member.id === rinaId) {
+    const board = document.createElement("button");
+    board.type = "button";
+    board.className = "board-toggle";
+    board.id = `rina-board-${index + 1}`;
+    board.setAttribute("role", "switch");
+    board.setAttribute("aria-label", tr("리나 보드"));
+    board.disabled = !canRemoveRinaBoard(costume);
+    const update = () => {
+      const on = slot.board !== false;
+      board.textContent = tr(on ? "보드 ON" : "보드 OFF");
+      board.setAttribute("aria-checked", String(on));
+    };
+    board.addEventListener("click", () => {
+      if (slot.board === false) delete slot.board;
+      else slot.board = false;
+      update();
+    });
+    update();
+    section.append(board);
+  }
+  return section;
+}
+
+function canRemoveRinaBoard(costume) {
+  return costume?.member === rinaId ? costume.boardOff === true : !costume?.source;
+}
+
+function renderLineup(lineup) {
+  draft = lineup.map((slot) => ({ ...slot }));
+  $("slots").replaceChildren(...draft.map(slotControls));
+  syncControls();
+}
+
+function selectedLineup() {
+  return draft.map((slot) => ({ ...slot }));
+}
+
+function checkOption(label, checked, change) {
+  const row = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.addEventListener("change", () => change(input.checked));
+  row.append(input, document.createTextNode(label));
+  return row;
+}
+
+function filterLegend(label) {
+  const legend = document.createElement("legend");
+  legend.textContent = label;
+  return legend;
+}
+
+function setChecked(set, value, checked) {
+  if (checked) set.add(value);
+  else set.delete(value);
+}
+
+function renderMemberChecks(container, roster, selection, label, onChange) {
+  const heading = document.createElement("h3");
+  heading.textContent = tr(label);
+  container.replaceChildren(heading);
+  for (const [key, groupLabel] of Object.entries(groupLabels)) {
+    const group = roster.filter((item) => item.group === Number(key));
+    if (!group.length) continue;
+    const field = document.createElement("fieldset");
+    const controls = document.createElement("div");
+    controls.className = "filter-checks";
+    const all = checkOption(tr("전체 멤버"), false, (checked) => {
+      for (const member of group) setChecked(selection, member.id, checked);
+      for (const checkbox of controls.querySelectorAll("input")) checkbox.checked = checked;
+      refreshAll();
+      onChange();
+    });
+    const input = all.firstChild;
+    function refreshAll() {
+      const count = group.filter((member) => selection.has(member.id)).length;
+      input.checked = count === group.length;
+      input.indeterminate = count > 0 && count < group.length;
+    }
+    for (const member of group) {
+      controls.append(checkOption(localName(member), selection.has(member.id), (checked) => {
+        setChecked(selection, member.id, checked);
+        refreshAll();
+        onChange();
+      }));
+    }
+    refreshAll();
+    field.append(filterLegend(tr(groupLabel)), all, controls);
+    container.append(field);
+  }
+}
+
+function renderSongFilters() {
+  const fields = [
+    ["song-filter-groups", "그룹", Object.entries(groupLabels).map(([key, value]) => [Number(key), value])
+      .filter(([key]) => catalog.songs.some((item) => item.group === key)), songFilters.groups],
+    ["song-filter-kinds", "곡 유형", Object.entries(songKinds), songFilters.kinds],
+  ];
+  for (const [id, label, choices, selected] of fields) {
+    $(id).replaceChildren(filterLegend(tr(label)), ...choices.map(([key, name]) => (
+      checkOption(tr(name), selected.has(key), (checked) => {
+        setChecked(selected, key, checked);
+        renderSongs();
+      })
+    )));
+  }
+  $("song-filter-sort").replaceChildren(filterLegend(tr("정렬")));
+  for (const [titleOrder, label] of [[false, "그룹순"], [true, "이름순"]]) {
+    $("song-filter-sort").append(checkOption(tr(label), songFilters.titleOrder === titleOrder, () => {
+      songFilters.titleOrder = titleOrder;
+      const [group, title] = $("song-filter-sort").querySelectorAll("input");
+      group.checked = !titleOrder;
+      title.checked = titleOrder;
+      renderSongs();
+    }));
+  }
+  renderMemberChecks($("song-filter-members"), catalog.members.filter((item) => item.source !== "hasu"),
+    songFilters.singers, "가창 멤버", renderSongs);
+}
+
+function pickerItems() {
+  if (!picker) return;
+  const { index, kind } = picker;
+  const slot = draft[index];
+  const forMember = kind === "member";
+  const current = members.get(slot.member);
+  const query = $("picker-search").value.trim().toLocaleLowerCase();
+  const other = !forMember && picker.other;
+  const choices = forMember ? catalog.members : other
+    ? [...costumes.values()].filter((item) => !item.source && item.member !== current.id
+      && (!costumeOwners.size || costumeOwners.has(item.member))) : current.costumes;
+  const filtered = choices.filter((item) => (!forMember || !memberGroupFilter || item.group === memberGroupFilter)
+    && [item.name, localName(item), other ? localName(members.get(item.member)) : ""].join(" ").toLocaleLowerCase().includes(query));
+  $("picker-items").replaceChildren(...filtered.map((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "picker-item";
+    button.dataset.id = item.id;
+    button.setAttribute("aria-pressed", String(item.id === slot[kind]));
+    button.style.setProperty("--member", forMember ? item.color : current.color);
+    const label = document.createElement("span");
+    label.textContent = localName(item);
+    button.append(iconImage(kind, item), label);
+    if (other) {
+      const owner = document.createElement("small");
+      owner.textContent = localName(members.get(item.member));
+      button.append(owner);
+    }
+    button.addEventListener("click", () => {
+      if (forMember && item.id !== slot.member) {
+        const preferred = song.default.find((original) => original.member === item.id);
+        draft[index] = { member: item.id,
+          costume: song.songCostumes?.[item.id] ?? preferred?.costume ?? item.costumes[0].id };
+      } else if (!forMember) {
+        draft[index].costume = item.id;
+        if (slot.member === rinaId && !canRemoveRinaBoard(item)) delete slot.board;
+      }
+      $("slots").children[index].replaceWith(slotControls(draft[index], index));
+      $("picker").close();
+    });
+    return button;
+  }));
+  $("picker-status").hidden = filtered.length > 0;
+  $("picker-status").textContent = tr("조건에 맞는 항목이 없어요.");
+  $("picker-items").scrollTop = 0;
+}
+
+function pickerFilters() {
+  if (!picker) return;
+  const {index, kind} = picker;
+  const forMember = kind === "member";
+  const member = members.get(draft[index].member);
+  $("picker-slot").textContent = tr("슬롯 {n}", {n: index + 1}) + (song.center[index] ? " · " + tr("센터") : "");
+  $("picker-title").textContent = forMember ? tr("멤버 선택") : tr("{name}의 의상", {name: localName(member)});
+  $("picker-search").placeholder = tr(forMember ? "멤버 검색" : "의상 검색");
+  $("picker-groups").hidden = !forMember;
+  $("costume-controls").hidden = forMember;
+  if (forMember) {
+    const groups = [[0, "전체"], ...Object.entries(groupLabels).map(([key, label]) => [Number(key), label])
+      .filter(([key]) => catalog.members.some((item) => item.group === key))];
+    $("picker-groups").replaceChildren(...groups.map(([group, label]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = tr(label);
+      button.dataset.group = group;
+      button.setAttribute("aria-pressed", String(group === memberGroupFilter));
+      button.addEventListener("click", () => {
+        memberGroupFilter = group;
+        for (const filter of $("picker-groups").children) {
+          filter.setAttribute("aria-pressed", String(filter === button));
+        }
+        pickerItems();
+      });
+      return button;
+    }));
+  } else {
+    $("costume-own").setAttribute("aria-pressed", String(!picker.other));
+    $("costume-other").setAttribute("aria-pressed", String(picker.other));
+    $("costume-other").hidden = member.source === "hasu";
+    $("costume-filter-open").hidden = !picker.other;
+    $("costume-filter-open").setAttribute("aria-expanded", String(picker.other && picker.filterOpen));
+    $("costume-filter-members").hidden = !picker.other || !picker.filterOpen;
+    if (picker.other && picker.filterOpen) {
+      renderMemberChecks($("costume-filter-members"), catalog.members.filter((item) => !item.source && item.id !== member.id),
+        costumeOwners, "의상 소유 멤버", pickerItems);
+    }
+  }
+  pickerItems();
+}
+
+function openPicker(index, kind) {
+  const {member, costume} = draft[index];
+  picker = { index, kind, other: costumes.get(costume)?.member !== member, filterOpen: false };
+  $("picker-search").value = "";
+  pickerFilters();
+  $("picker").showModal();
+  $("picker-close").focus();
+}
+
+function storedLineup(info = song) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${storageKey}:${info.id}`)
+      || (info.id === 12086 ? localStorage.getItem("sifas-mv-lineup-v1") : null));
+    if (Array.isArray(saved) && saved.length === info.default.length
+        && saved.every(({ member, costume }) => members.has(member) && costumes.has(costume))
+        && !saved.every(({ member, costume, board }, index) =>
+          board !== false && member === info.previousDefault?.[index]?.member && costume === info.previousDefault?.[index]?.costume)) {
+      return saved.map(({member, costume, board}) => ({
+        member, costume, ...(member === rinaId && board === false && canRemoveRinaBoard(costumes.get(costume)) ? {board} : {}),
+      }));
+    }
+  } catch { /* The original unit is always available. */ }
+  return info.default;
+}
+
+function syncControls() {
+  $("apply").disabled = busy || !song;
+  $("reset").disabled = busy || !song;
+  for (const button of $("slots").querySelectorAll("button")) {
+    const index = Number(button.id.split("-").at(-1)) - 1;
+    button.disabled = busy || button.classList.contains("board-toggle") && !canRemoveRinaBoard(costumes.get(draft[index]?.costume));
+  }
+  for (const id of ["play", "timeline", "camera", "camera-reset", "fullscreen"]) $(id).disabled = busy || !project;
+  $("camera-reset").hidden = !orbit;
+  $("camera").textContent = tr(orbit ? "게임 시점" : "자유 시점");
+  $("play").classList.toggle("is-playing", playing);
+  $("play-label").textContent = tr(playing ? "일시정지" : "재생");
+}
+
+function formatTime(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+}
+
+function updateTime() {
+  $("timeline").value = playhead;
+  $("time").textContent = `${formatTime(playhead)} / ${formatTime(project?.duration || 0)}`;
+}
+
+// Use soundtrack time for the director. It can also drive a future note chart.
+const offset = () => project?.soundtrack?.offset || 0;
+
+function seek(value) {
+  if (!project) return;
+  playhead = Math.max(0, Math.min(project.duration, value));
+  audio.currentTime = Math.max(0, playhead + offset());
+  clock.seek(playhead, true);
+  scene.seek(playhead, project);
+  updateTime();
+}
+
+function stop() {
+  playing = false;
+  audio.pause();
+  cancelAnimationFrame(animation);
+  scene?.setPlaying(false);
+  syncControls();
+}
+
+function tick(now) {
+  if (!playing) return;
+  const timing = clock.next(now, audio.currentTime - offset(), !audio.seeking,
+                           audio.readyState < audio.HAVE_FUTURE_DATA);
+  if (timing.realign) audio.currentTime = Math.max(0, timing.time + offset());
+  playhead = Math.min(project.duration, timing.time);
+  scene.playbackFrame(playhead, now);
+  updateTime();
+  if (playhead >= project.duration) stop();
+  else animation = requestAnimationFrame(tick);
+}
+
+async function togglePlayback() {
+  if (busy || !project) return;
+  if (playing) {
+    stop();
+    return;
+  }
+  if (playhead >= project.duration - 0.07) seek(0);
+  const selectedProject = project;
+  try {
+    await audio.play();
+    if (busy || selectedProject !== project) return;
+    playing = true;
+    clock.start(playhead, performance.now());
+    scene.setPlaying(true);
+    syncControls();
+    animation = requestAnimationFrame(tick);
+  } catch {
+    if (selectedProject === project) feedback("재생 버튼을 눌러 MV를 시작해 주세요.");
+  }
+}
+
+async function prepare(lineup) {
+  if (busy || !song) return;
+  const key = lineupKey(song.id, lineup);
+  if (scene && project && loadedKey === key) {
+    showStep("watch");
+    $("overlay").hidden = true;
+    scene.resize();
+    seek(0);
+    $("play").focus();
+    togglePlayback();
+    return;
+  }
+  clearPlayback();
+  const request = new AbortController();
+  preparation = request;
+  busy = true;
+  showStep("watch");
+  feedback("");
+  $("overlay").classList.remove("error");
+  $("overlay").hidden = false;
+  const loading = loadingProgress();
+  request.signal.addEventListener("abort", loading.stop, { once: true });
+  try {
+    const next = await loadPerformance(song.id, lineup, request.signal, loading.eventReceived);
+    if (request.signal.aborted) return;
+    loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
+    if (!scene) {
+      scene = window.MVStudioScene.create($("stage"), {
+        onError: (message) => feedback(String(message), true),
+        onWarning: (message) => console.warn(message),
+      });
+    }
+    const soundtrack = loadAudio(next.soundtrack.url, request.signal);
+    const rendering = scene.load(next, { onProgress({ done, total, phase }) {
+      if (request.signal.aborted) return;
+      if (phase === "effects") loading.update(97, "브라우저에서 무대 효과를 준비하는 중");
+      else if (total > 0) loading.update(87 + 10 * done / total, tr("3D 모델 불러오는 중 · {done}/{total}", {done, total}));
+    } }).then(() => {
+      if (!request.signal.aborted) loading.update(98, "재생할 음원을 확인하는 중");
+    });
+    await Promise.all([rendering, soundtrack]);
+    if (request.signal.aborted) return;
+    project = next;
+    loadedKey = key;
+    $("timeline").max = next.duration;
+    seek(0);
+    scene.setCamera(orbit ? "orbit" : "live");
+    loading.update(100, "재생 준비 완료");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (request.signal.aborted) return;
+    $("overlay").hidden = true;
+    try { localStorage.setItem(`${storageKey}:${song.id}`, JSON.stringify(lineup)); } catch { /* Optional preference. */ }
+  } catch (error) {
+    if (request.signal.aborted) return;
+    feedback(error.message || "3D 무대를 불러오지 못했습니다.", true);
+    $("overlay").hidden = Boolean(project);
+    $("overlay").classList.add("error");
+    $("stage-status").textContent = tr("무대를 불러오지 못했습니다.");
+  } finally {
+    loading.stop();
+    if (preparation === request) {
+      preparation = undefined;
+      busy = false;
+      syncControls();
+    }
+  }
+  if (project && !request.signal.aborted) {
+    $("play").focus();
+    togglePlayback();
+    scheduleWarmup(song, true);
+  }
+}
+
+$("search").addEventListener("input", () => { if (catalog) renderSongs(); });
+$("preview-cover").addEventListener("load", (event) => {
+  const image = event.currentTarget;
+  image.parentElement.style.setProperty("--jacket-width", image.naturalWidth + "px");
+});
+$("open-song-filters").addEventListener("click", () => {
+  if (!catalog) return;
+  renderSongFilters();
+  $("song-filters").showModal();
+});
+for (const id of ["song-filters-close", "song-filters-done"]) {
+  $(id).addEventListener("click", () => $("song-filters").close());
+}
+$("song-filters-clear").addEventListener("click", () => {
+  songFilters.groups.clear();
+  songFilters.kinds.clear();
+  songFilters.singers.clear();
+  songFilters.titleOrder = false;
+  renderSongs();
+  renderSongFilters();
+});
+$("language").addEventListener("change", (event) => {
+  language = event.target.value;
+  syncPreviewSound();
+  try { localStorage.setItem("sifas-viewer-language", language); } catch {}
+  localizeInterface();
+  setWarmProgress(warmTarget, warmPercent);
+  syncControls();
+  syncFullscreen();
+  updateSongHeading();
+  if (catalog) renderSongs();
+  if (draft.length) renderLineup(draft);
+  if (picker) pickerFilters();
+});
+$("open-lineup").addEventListener("click", () => { if (previewSong) selectSong(previewSong); });
+$("picker-search").addEventListener("input", pickerItems);
+$("picker-close").addEventListener("click", () => $("picker").close());
+for (const id of ["costume-own", "costume-other"]) {
+  $(id).addEventListener("click", () => {
+    picker.other = id === "costume-other";
+    pickerFilters();
+  });
+}
+$("costume-filter-open").addEventListener("click", () => {
+  picker.filterOpen = !picker.filterOpen;
+  pickerFilters();
+});
+$("picker").addEventListener("close", () => {
+  if (!picker) return;
+  $(`${picker.kind}-${picker.index + 1}`)?.focus();
+  picker = null;
+});
+$("back-library").addEventListener("click", () => {
+  clearPlayback();
+  showStep("library");
+  if (previewSong) playSongPreview(previewSong);
+  ($("songs").querySelector(`[data-song="${song.id}"]`) || $("library-title")).focus();
+});
+$("back-lineup").addEventListener("click", () => {
+  clearPlayback(true);
+  showStep("lineup");
+  $("apply").focus();
+});
+$("unit").addEventListener("submit", (event) => {
+  event.preventDefault();
+  prepare(selectedLineup());
+});
+$("reset").addEventListener("click", () => {
+  renderLineup(song.default);
+});
+$("play").addEventListener("click", togglePlayback);
+$("timeline").addEventListener("change", () => seek(Number($("timeline").value)));
+$("volume").addEventListener("input", () => { audio.volume = Number($("volume").value); });
+audio.volume = Number($("volume").value);
+audio.addEventListener("ended", () => {
+  if (!project) return;
+  stop();
+  playhead = project.duration;
+  updateTime();
+});
+$("camera").addEventListener("click", () => {
+  orbit = !orbit;
+  $("camera").setAttribute("aria-pressed", String(orbit));
+  scene.setCamera(orbit ? "orbit" : "live");
+  syncControls();
+  if (!orbit) hideCameraHelp();
+  else if (!cameraHelpShown) {
+    cameraHelpShown = true;
+    try { localStorage.setItem("sifas-camera-help", "shown"); } catch {}
+    $("camera-help").hidden = false;
+    cameraHelpTimer = setTimeout(hideCameraHelp, 8000);
+  }
+});
+function hideCameraHelp() {
+  clearTimeout(cameraHelpTimer);
+  $("camera-help").hidden = true;
+}
+$("camera-help").addEventListener("click", (event) => {
+  if (event.target === $("camera-help") || event.target === $("camera-help-close")) hideCameraHelp();
+});
+$("camera-reset").addEventListener("click", () => { if (scene && orbit) scene.resetOrbit(); });
+$("stage").addEventListener("wheel", (event) => {
+  if (!orbit || !scene || !project || !event.target.closest("canvas")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 320 : 1);
+  const scale = Math.exp(Math.max(-1.25, Math.min(1.25, delta * .002)));
+  scene.freeView.setDistance(scene.freeView.state().distance * scale);
+}, { capture: true, passive: false });
+const player = $("fullscreen").closest(".player");
+let fullscreenTap;
+
+function inFullscreen() {
+  return document.fullscreenElement === player || player.classList.contains("viewport-fullscreen");
+}
+
+function syncFullscreen() {
+  player.classList.remove("show-fullscreen-controls");
+  $("fullscreen").textContent = tr(inFullscreen() ? "전체 화면 종료" : "전체 화면");
+}
+
+function setViewportFullscreen(value) {
+  player.classList.toggle("viewport-fullscreen", value);
+  document.documentElement.classList.toggle("viewport-locked", value);
+  syncFullscreen();
+  if (value) $("stage").focus({ preventScroll: true });
+}
+$("fullscreen").addEventListener("click", async () => {
+  if (player.classList.contains("viewport-fullscreen")) {
+    setViewportFullscreen(false);
+    return;
+  }
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await player.requestFullscreen();
+  } catch {
+    setViewportFullscreen(true);
+  }
+});
+document.addEventListener("fullscreenchange", () => {
+  syncFullscreen();
+  if (document.fullscreenElement === player) $("stage").focus({preventScroll: true});
+});
+player.addEventListener("pointermove", (event) => {
+  if (!inFullscreen() || event.pointerType !== "mouse") return;
+  const nearBottom = player.getBoundingClientRect().bottom - event.clientY < 100;
+  player.classList.toggle("show-fullscreen-controls", nearBottom || Boolean(event.target.closest(".controls")));
+});
+player.addEventListener("pointerleave", (event) => {
+  if (event.pointerType === "mouse") player.classList.remove("show-fullscreen-controls");
+});
+player.addEventListener("pointerdown", (event) => {
+  if (!inFullscreen() || event.pointerType === "mouse" || event.target.closest(".controls,#camera-help")) return;
+  fullscreenTap = {id: event.pointerId, x: event.clientX, y: event.clientY};
+});
+player.addEventListener("pointerup", (event) => {
+  if (fullscreenTap?.id !== event.pointerId) return;
+  const {x, y} = fullscreenTap;
+  fullscreenTap = undefined;
+  if (event.target.closest(".controls,#camera-help") || Math.hypot(x - event.clientX, y - event.clientY) > 12) return;
+  if (document.activeElement?.closest(".controls")) $("stage").focus({preventScroll: true});
+  player.classList.toggle("show-fullscreen-controls");
+});
+player.addEventListener("pointercancel", () => { fullscreenTap = undefined; });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.documentElement.classList.contains("viewport-locked")) {
+    setViewportFullscreen(false);
+    $("fullscreen").focus({ preventScroll: true });
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && playing) stop();
+  scene?.setVisible(!document.hidden && !$("watch").hidden);
+});
+
+async function start() {
+  localizeInterface();
+  syncControls();
+  $("library-status").textContent = tr("곡 목록을 불러오는 중…");
+  try {
+    catalog = await api("/api/catalog");
+    members = new Map(catalog.members.map((member) => [member.id, member]));
+    costumes = new Map();
+    for (const member of members.values()) {
+      for (const costume of member.costumes) {
+        costume.member = member.id;
+        costumes.set(costume.id, costume);
+      }
+    }
+    renderSongs();
+    if (previewSong) playSongPreview(previewSong);
+  } catch (error) {
+    $("library-status").textContent = error instanceof TypeError ? tr("데이터 서버 연결을 확인해 주세요.") + " " + dataOrigin : error.message;
+  }
+}
+
+start();
+
