@@ -288,6 +288,7 @@
 
   function apply(T, root) {
     const members = [];
+    const mirror = new T.Matrix4().makeScale(-1, 1, 1);
     let checkedClock, clock = null, beatState = null;
     root.traverse((node) => {
       const meta = node.geometry?.userData?.mvPenlight;
@@ -325,12 +326,21 @@
             else delete shader.defines.CROSS_SEATING;
             shader.needsUpdate = true;
           }
-          // Both venues share the aud_01 timeline across their seating blocks.
-          const sharedAudience = crossesSeats || project?.stage?.sceneName === "bg0029_01_s1";
-          if (!matching.length && sharedAudience &&
-              /^aud_root\/aud_\d+$/.test(meta.bindingSuffix)) {
-            matching = project.tracks.filter(t => t.kind === "crowd" && t.binding?.endsWith("/aud_root/aud_01"));
+          // Some stages animate only one block in a named seating group.
+          // Keep explicit tracks (including muted ones) ahead of the shared cue.
+          const seating = /^(aud_root\/(?:bg\d+_\d+_)?aud_)\d+$/.exec(meta.bindingSuffix);
+          if (!matching.length && seating) {
+            matching = (project.tracks || []).filter(t => t.kind === "crowd" &&
+              t.binding?.endsWith("/" + seating[1] + "01"));
+            if (!matching.length) {
+              matching = (project.tracks || []).filter(t => t.kind === "crowd" &&
+                t.binding?.replace(/\d+$/, "").endsWith("/" + seating[1]));
+            }
           }
+          // Only the X mirror is baked into local block centers. Cache the
+          // exported placement before the timeline animates the scene nodes.
+          member.placement = seating && node.parent && base.equals(mirror)
+            ? node.parent.matrix.clone() : null;
           member.track = matching.length === 1 ? matching[0] : null;
           member.registration = project;
           member.inputs = null;
@@ -392,12 +402,7 @@
             transform[13] = position[1];
             transform[14] = position[2];
           }
-          // MIRAI TICKET stores each block's placement on its parent.
-          // The shader consumes Unity-local centers and bypasses modelMatrix.
-          if (project?.stage?.sceneName === "bg0029_01_s1" &&
-              meta.bindingSuffix === "aud_root/" + node.parent?.name) {
-            u.uLocalToPreview.value.premultiply(node.parent.matrix);
-          }
+          if (member.placement) u.uLocalToPreview.value.premultiply(member.placement);
           member.inputs = constantInput;
         }
         node.material = shader;
