@@ -86,6 +86,10 @@
       vec4 color = uPalette[0];
       for (int i = 0; i < 12; ++i) if (slot == float(i)) color = uPalette[i];
       color.a *= clamp(1.0 + fog, 0.0, 1.0) * (1.0 + (seed.w - 1.0) * uRandomBrightness);
+      // Fade billboards when the camera crosses the seating rows before a cut.
+      #ifdef CROSS_SEATING
+        color.a *= smoothstep(2.0, 7.0, -(viewMatrix * vec4(worldCenter, 1.0)).z);
+      #endif
       vPenlightColor = color;
       vPenlightUv = uv;
     }
@@ -308,12 +312,24 @@
         if (frames?.advancing) frames = { advancing: false, history: [] };
       }
       beatState = clock ? dispatchBeat(beatState, seconds, clock, frames) : null;
-      const beat = beatValue(seconds, beatState);
+      // Keep the director tempo when a song has no CRI beat map.
+      const beat = beatValue(seconds, beatState) ?? Math.max(0, seconds) * DIRECTOR_BPM / 60;
       for (const member of members) {
         const { node, original, shader, meta, base, frustumCulled } = member;
         if (member.registration !== project) {
-          const matching = (project?.tracks || []).filter((track) => track.kind === "crowd" &&
+          let matching = (project?.tracks || []).filter((track) => track.kind === "crowd" &&
             typeof track.binding === "string" && track.binding.endsWith("/" + meta.bindingSuffix));
+          const crossesSeats = project?.stage?.sceneName === "bg0025_11_s1";
+          if (crossesSeats !== Boolean(shader.defines.CROSS_SEATING)) {
+            if (crossesSeats) shader.defines.CROSS_SEATING = 1;
+            else delete shader.defines.CROSS_SEATING;
+            shader.needsUpdate = true;
+          }
+          // Just Believe uses one timeline for all audience sections.
+          if (!matching.length && crossesSeats &&
+              /^aud_root\/aud_\d+$/.test(meta.bindingSuffix)) {
+            matching = project.tracks.filter(t => t.kind === "crowd" && t.binding?.endsWith("/aud_root/aud_01"));
+          }
           member.track = matching.length === 1 ? matching[0] : null;
           member.registration = project;
           member.inputs = null;
@@ -377,12 +393,11 @@
           }
           member.inputs = constantInput;
         }
-        const clockAvailable = shader.uniforms.uMode.value === 0 || beat !== null;
-        node.material = clockAvailable ? shader : original;
-        node.frustumCulled = clockAvailable ? false : frustumCulled;
+        node.material = shader;
+        node.frustumCulled = false;
         shader.visible = true;
         shader.uniforms.uMusicTime.value = seconds;
-        shader.uniforms.uBeat.value = beat ?? 0;
+        shader.uniforms.uBeat.value = beat;
       }
     }
 

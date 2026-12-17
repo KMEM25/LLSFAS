@@ -513,9 +513,9 @@
     function renderView(camera) {
       if (camera === liveCamera && post) {
         const source = focusSource();
-        // On the AQUARIUM reverse shot the audience is on the +Z side.
+        // On reverse shots in these venues the audience is on the +Z side.
         // Keep the penlight pattern sharp instead of focusing on the empty stage.
-        const audienceShot = records.some(record => record.aquariumAudience && record.root.visible) &&
+        const audienceShot = records.some(record => record.reverseAudience && record.root.visible) &&
           camera.getWorldDirection(audienceDirection).z > .55;
         const focus = audienceShot ? null : global.MVStudioDofFocus?.sample(project, currentTime, camera.fov, source.distance, source.options);
         const preserveDepth = useLive && settings.stage_overlay_effect !== false &&
@@ -1198,6 +1198,11 @@
     function sceneEntries(value, stageOnly = false) {
       const entries = [], attachments = [];
       if (value.stage && value.stage.glb) entries.push({ spec: { ...value.stage }, group: stage, role: "stage" });
+      // MIRAI TICKET exceeded the original stage export mesh limit.
+      if (!value.stage?.effectsGlb && value.stage?.glb?.includes("a21509acc64990b6c7b52649c8afa06a.glb")) {
+        entries.push({ spec: { glb: value.stage.glb.replace("a21509acc64990b6c7b52649c8afa06a.glb",
+          "9ec3c336824c8d81328c461c1c4363b7.glb") }, group: effects, role: "stage-effects" });
+      }
       if (value.stage && value.stage.effectsGlb) {
         entries.push({ spec: { glb: value.stage.effectsGlb }, group: effects, role: "stage-effects" });
       }
@@ -1489,12 +1494,25 @@
             active, maxTextureSize: renderer.capabilities.maxTextureSize,
           });
           if (!active()) return null;
-          // AQUARIUM's exterior shell exports as a white opaque backdrop.
+          // The exterior shell in these venues exports as a white opaque backdrop.
           // Keep the animated audience lights against the dark venue.
           record.root.traverse(node => {
-            if (node.name === "ground_4" && node.material?.name === "bg0010_01_out_opa_mt") {
+            // Missing additive masks otherwise turn effect planes into opaque walls.
+            const mat = node.material;
+            if (mat?.isMeshStandardMaterial && !mat.map &&
+                /^mat_(?:ver|ove|par|stg)_(?:gen|so\d+)_add_\d+$/i.test(mat.name)) {
+              mat.color.setRGB(0, 0, 0);
+              mat.emissive.setRGB(1, .92, .8);
+              mat.transparent = true;
+              mat.depthWrite = false;
+              mat.blending = T.AdditiveBlending;
+              mat.opacity = /spotlight/i.test(node.name) ? .05 : .02;
+              mat.needsUpdate = true;
+            }
+            if ((node.name === "ground_4" && node.material?.name === "bg0010_01_out_opa_mt") ||
+                (node.name === "ground_2" && node.material?.name === "bg0017_01_out_opa_mt")) {
               node.material.visible = false;
-              record.aquariumAudience = true;
+              record.reverseAudience = true;
             }
           });
           record.penlight = global.MVStudioPenlight?.apply(T, record.root);
