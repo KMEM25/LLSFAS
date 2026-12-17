@@ -115,6 +115,9 @@
       if (event.index === 7 || event.index === 8) return [{event, expression: event.index}];
       return [];
     }).sort((a, b) => a.event.start - b.event.start);
+    // Start at the first cue that could still overlap this second, even
+    // when seeking backwards or playing a song with sustained vowels.
+    const cueStart=new Map();
     const blend = new Float32Array(vowels.length);
     function draw(rows, strength, poseWeight = 1) {
       if (poseWeight <= 0) return;
@@ -125,7 +128,18 @@
     return (time) => {
       blend.fill(0);
       let left = 0, right = 0, smileWeight = 0, laughWeight = 0;
-      for (const source of sources) {
+      const second=Math.floor(time);
+      if(!cueStart.has(second)){
+        let start=0;
+        while(start<sources.length){
+          const e=sources[start].event;
+          if(!(e.start+e.duration<second))break;
+          start++;
+        }
+        cueStart.set(second,start);
+      }
+      for(let k=cueStart.get(second);k<sources.length;k++){
+        const source=sources[k];
         const event = source.event;
         if (event.start > time) break;
         if (time > event.start + event.duration) continue;
@@ -180,9 +194,9 @@
       }
       uniform.value.fromArray(value);
     }
-    function useStageLighting(material,face) {
+    function useStageLighting(material,skin) {
       material.onBeforeCompile = (shader) => {
-        shader.uniforms.lightSoftness={value:face?.48:1};
+        shader.uniforms.lightSoftness={value:skin ? .67 : 1};
         shader.uniforms.edgeDir=native?.uRimlightDirection||{value:new T.Vector4()};
         shader.uniforms.edgeColor=native?.uRimlightColor||{value:new T.Vector4(1,1,1,0)};
         shader.uniforms.edgePower=native?.uRimglightPower||{value:3};
@@ -202,14 +216,15 @@
         shader.fragmentShader = "uniform vec4 hasuAmbient;\nuniform vec4 hasuTint;\n" + shader.fragmentShader;
         shader.fragmentShader = shader.fragmentShader.replace("#include <encodings_fragment>", [
           "gl_FragColor.rgb = LinearTosRGB(gl_FragColor).rgb;",
+
+          "vec3 n=normalize(mvNormal)*(gl_FrontFacing?1.:-1.);",
+          "vec3 sun=normalize(mat3(viewMatrix)*vec3(-3.,7.,4.)-edgeDir.xyz*.32);",
+          "float lit=smoothstep(-.31,.23,dot(n,sun));",
+          "float border=pow(1.-clamp(dot(n,normalize(mvEye-edgeDir.xyz)),0.,1.),max(.8,edgePower));",
+          "gl_FragColor.rgb*=mix(1.-.17*lightSoftness,1.,lit);",
           "gl_FragColor.rgb = mix(gl_FragColor.rgb, hasuAmbient.rgb, hasuAmbient.a);",
           "gl_FragColor.rgb *= mix(vec3(1.0), hasuTint.rgb, hasuTint.a);",
-          "vec3 n=normalize(mvNormal);",
-          "vec3 sun=normalize(mat3(viewMatrix)*vec3(-3.,7.,4.)-edgeDir.xyz*.32);",
-          "float lit=smoothstep(-.16,.14,dot(n,sun));",
-          "float border=pow(1.-clamp(dot(n,normalize(mvEye-edgeDir.xyz)),0.,1.),max(.8,edgePower));",
-          "gl_FragColor.rgb*=mix(1.-.18*lightSoftness,1.015,lit);",
-          "gl_FragColor.rgb+=edgeColor.rgb*min(.23,edgeColor.a*edgeGain*.42)*border;",
+          "gl_FragColor.rgb+=edgeColor.rgb*min(.22,edgeColor.a*edgeGain*.42)*border*lightSoftness;",
           "gl_FragColor.rgb = max(gl_FragColor.rgb, vec3(0.0));",
         ].join("\n"));
       };
@@ -244,7 +259,7 @@
             material.opacity *= .75;
             material.depthWrite = false;
           }
-          useStageLighting(material,/face|eye|mouth|brow/i.test(node.name+" "+source.name));
+          useStageLighting(material,/face|eye|mouth|brow|skin/i.test(node.name+" "+source.name));
           oldMaterials.add(source);
           cache.set(source, material);
         }
@@ -344,7 +359,9 @@
       if(!named&&!mask.some(Boolean))return;
       const {position,skinIndex,skinWeight}=mesh.geometry.attributes;
       const bind=inverse.clone().multiply(mesh.matrixWorld), back=bind.clone().invert();
-      const verts=[];
+      // UV seams split identical physical vertices. Solve them once and
+      // scatter the result without merging UVs, normals or joint weights.
+      const verts=[], unique=new Map(), seams=[];
       for(let i=0;i<position.count;i++){
         let w=named?1:0;
         for(let j=0;j<4&&!named;j++)if(mask[skinIndex.array[4*i+j]])w+=skinWeight.array[4*i+j];
@@ -352,6 +369,9 @@
         const p=V().fromBufferAttribute(position,i).applyMatrix4(bind);
         const radial=p.clone().sub(center),depth=radial.dot(down);
         if(depth<=-.045)continue;
+        const key=p.x+","+p.y+","+p.z+","+w;
+        if(unique.has(key)){seams.push(unique.get(key),i);continue}
+        unique.set(key,i);
         radial.addScaledVector(down,-depth).normalize();
         const ratio=Math.max(0,depth)/drivers[0].rest.length();
         const sector=(Math.atan2(radial.dot(left),radial.dot(front))*4/Math.PI+8)%8;
@@ -375,11 +395,11 @@
         v.leftW=T.MathUtils.smoothstep(v.lateral,-.8,.35);
         v.rightW=T.MathUtils.smoothstep(-v.lateral,-.8,.35);
       }
-      panels.push({attr,verts,back,fitted});
+      panels.push({attr,verts,back,fitted,seams:new Uint32Array(seams)});
     });
     const v=V(),delta=V(),offset=V(),tmp=V();
     const toes=legs.map(l=>l[3]||l[2]);
-    const lowest=key=>Math.min(...toes.map(pair=>pair[key].getWorldPosition(tmp).y));
+    const lowest=key=>Math.min(toes[0][key].getWorldPosition(tmp).y,toes[1][key].getWorldPosition(tmp).y);
     // Skip cloth uploads on held poses. Compare to the last solved pose,
     // so slow movements accumulate and hair and foot placement still run.
     const lastLegs=drivers.map(()=>({move:V(),shin:V()}));
@@ -427,7 +447,7 @@
         cap.z1=Math.max(cap.a.z,cap.b.z)+cap.radius;
         cap.inv=1/Math.max(1e-6,cap.dir.lengthSq());
       }
-      for(const {attr,verts,back,fitted} of panels){
+      for(const {attr,verts,back,fitted,seams} of panels){
         for(let index=0;index<verts.length;index++){
           const {i,p,radial,w,thigh,shin,a,b,f,room,weights,leftW,rightW,frontW,backW,depth}=verts[index];
           // Keep a fitted cross-section around both legs even if a knee
@@ -485,6 +505,7 @@
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
         }
+        for(let j=0;j<seams.length;j+=2)attr.copyAt(seams[j+1],attr,seams[j]);
         attr.needsUpdate=true;
       }
     };
@@ -525,7 +546,41 @@
         tracks.push({from,to,pre:to.quaternion.clone().multiply(basis).multiply(from.quaternion.clone().invert()),post:basis.invert()});
       }
     }
-    return ()=>{for(const t of tracks)t.to.quaternion.copy(t.pre).multiply(t.from.quaternion).multiply(t.post).normalize()};
+    const apply=()=>{for(const t of tracks)t.to.quaternion.copy(t.pre).multiply(t.from.quaternion).multiply(t.post).normalize()};
+    apply.targets=new Set(tracks.map(t=>t.to));
+    return apply;
+  }
+
+  // Pairs are sorted parent first. Refresh a chain only up to the nearest
+  // ancestor already visited in this pose. Decompose the same world matrices
+  // as getWorldQuaternion, including mirrored or non-uniform parent scales.
+  function poseRotations(T,root,pairs,fingers) {
+    const visited=new Set([root]);
+    const steps=[];
+    function visit(node){
+      if(!node || visited.has(node))return;
+      visit(node.parent);
+      visited.add(node);
+      steps.push(node);
+    }
+    const work=[];
+    for(const pair of pairs){
+      if(fingers.targets.has(pair.to))continue;
+      visit(pair.from);
+      visit(pair.to.parent);
+      work.push({...pair,end:steps.length});
+    }
+    const p=new T.Vector3(),s=new T.Vector3(),q=new T.Quaternion(),parent=new T.Quaternion();
+    return ()=>{
+      let i=0;
+      for(const {from,to,sourceInverse,targetRest,end} of work){
+        while(i<end)steps[i++].updateWorldMatrix(false,false);
+        from.matrixWorld.decompose(p,q,s);
+        to.parent.matrixWorld.decompose(p,parent,s);
+        to.quaternion.copy(parent.invert().multiply(q.multiply(sourceInverse).multiply(targetRest))).normalize();
+      }
+      fingers();
+    };
   }
 
   function shareSkins(model) {
@@ -551,7 +606,7 @@
     shareSkins(model);
     sourceRoot.add(model);
     sourceRoot.updateWorldMatrix(true, true);
-    const rootQ = new T.Quaternion(), invRoot = new T.Quaternion(), q = new T.Quaternion();
+    const rootQ = new T.Quaternion(), invRoot = new T.Quaternion();
     sourceRoot.getWorldQuaternion(rootQ);
     invRoot.copy(rootQ).invert();
     const pairs = [];
@@ -602,9 +657,10 @@
     const inverseParent = new T.Matrix4();
     const sourceRest = sourceRoot.worldToLocal(hips.from.getWorldPosition(new T.Vector3()));
     const targetRest = sourceRoot.worldToLocal(hips.to.getWorldPosition(new T.Vector3()));
-    const localHip = new T.Vector3(), rotation = new T.Quaternion(), parent = new T.Quaternion();
+    const localHip = new T.Vector3();
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     const fingers=fingerMotion(T,byName);
+    const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
     const solveLegs=lowerBody(T,model,byName);
     const sampleFace = faceRig(model, face, events || [], slot);
 
@@ -617,17 +673,11 @@
       hips.to.parent.updateWorldMatrix(true, false);
       inverseParent.copy(hips.to.parent.matrixWorld).invert();
       hips.to.position.copy(localHip.applyMatrix4(inverseParent));
-      for (const {from, to, sourceInverse, targetRest} of pairs) {
-        from.getWorldQuaternion(q);
-        rotation.copy(q).multiply(sourceInverse).multiply(targetRest);
-        to.parent.getWorldQuaternion(parent).invert();
-        to.quaternion.copy(parent.multiply(rotation)).normalize();
-      }
-      fingers();
+      rotatePose();
       solveLegs(time);
       sampleFace?.(time);
     } };
   }
 
-  window.HasunosoraRig = { create, load, shareSkins, lowerBody, fingerMotion };
+  window.HasunosoraRig = { create, load, poseRotations, shareSkins, lowerBody, fingerMotion };
 })();

@@ -46,7 +46,7 @@ export function create(container,root,item) {
      index.dmx=item.dmx;
      start=index.timelines[0].start;
      store=new ChunkStore(base,index);store.prefetch(start);
-     stage=new LiveStage(container,store,index,root,base);stage.useAstc=false;
+     stage=new LiveStage(container,store,index,root,base);stage.useAstc=false;stage.cullMembers=true;
      if(!stage.textureCap && index.members.length>=5)stage.textureCap=1024;
      if(item.changes || (index.members.length>=9 && (stage.lowMemory || matchMedia("(pointer: coarse)").matches)))stage.textureCap=512;
      observer=new ResizeObserver(resize);observer.observe(container);

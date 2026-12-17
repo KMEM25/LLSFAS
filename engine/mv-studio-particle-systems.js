@@ -1779,6 +1779,22 @@
       return entry.stream;
     }
 
+    // A looping emitter may simulate several seconds before its first
+    // visible frame. Prepare its private seeded state during stage load,
+    // leaving activation, culling and the playback clock unchanged. Keep
+    // animated emitters lazy and bound the extra initial memory on mobile.
+    let warmBudget = 12000;
+    for (const cue of cues) {
+      if (cue.template.animation) continue;
+      for (const item of cue.systems) {
+        const main = item.system.main;
+        if (!item.drawn || main.maxParticles > warmBudget) continue;
+        warmBudget -= main.maxParticles;
+        // Include spark buffers, shader and textures in warmScene as well.
+        if (simulationOf(item)) packetOf(item, cue);
+      }
+    }
+
     function packetOf(entry, cue) {
       if (!entry.packet) {
         const {system} = entry, texture = system.material.texture === null ? white : textures[system.material.texture];

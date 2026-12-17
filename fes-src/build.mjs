@@ -13,6 +13,9 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig);')
  .replace('bone.matrixWorld.decompose(_pos, _quat, _scale);','$&rig.sifas?.place(boneName,_pos);')
  .replace('const holder = this.itemHolder(m.cid, entry.item);','if(record?.label==="LiveMic" && boneName==="LeftHand")rig.grip?.();$&')
+ // A substituted actor has its own face and secondary motion. Keep the
+ // donor body pose for the camera and props, but skip invisible facial morphs.
+ .replace('if (rig.face && this.facesFor(m))', 'if (!rig.sifas && rig.face && this.facesFor(m))')
  .replace('this.placeItems(m, rig, t, shown);','if(shown)rig.fabric?.(t);$&')
  .replace('this.applyPose(rig, pose);','rig.release?.();this.applyPose(rig, pose);rig.sifas?.(t,this.lips.sample(src.cid,t));')
  .replace('else this.controls.update();\n    this.render();','else if(this.onAir && this.autoCamera)this.autoCamera(t);else this.controls.update();\n    this.render();')

@@ -51,13 +51,15 @@ export function bridge(rig,model,controls){
       if(u?._KeyLightColor && !lights.has(slot.category)) lights.set(slot.category,u);
     }
     const neutral=new T.Vector4(1,1,1,1);
-    function bindLight(mat){
+    function bindLight(mat,part){
       if(!mat.color || !lights.size)return;
-      const part=/hair/i.test(mat.name)?1:/face|eye|mouth/i.test(mat.name)?0:/skin/i.test(mat.name)?3:2;
+      // Both games apply member lights in gamma space. Keep stored texels
+      // through shading and bloom, just like the Fes forward pass.
+      if(mat.map)mat.map.colorSpace=T.NoColorSpace;
       const u=lights.get(part) || lights.get(2) || lights.values().next().value;
       const base=mat.color.clone();
       const direction={value:new T.Vector3()},edge={value:new T.Vector3()},shade={value:new T.Vector3()};
-      mat.customProgramCacheKey=()=>"cross-cast-light-v1";
+      mat.customProgramCacheKey=()=>"cross-cast-light-v2";
       mat.onBeforeCompile=shader=>{
         Object.assign(shader.uniforms,{castDirection:direction,castEdge:edge,castShade:shade});
         shader.vertexShader="varying vec3 castNormal,castEye;\n"+shader.vertexShader.replace("#include <project_vertex>",`
@@ -68,13 +70,17 @@ export function bridge(rig,model,controls){
             castNormal=normalMatrix*normal;
           #endif
           castEye=-mvPosition.xyz;`);
-        shader.fragmentShader="varying vec3 castNormal,castEye;uniform vec3 castDirection,castEdge,castShade;\n"+shader.fragmentShader.replace("#include <opaque_fragment>",`
+        shader.fragmentShader="varying vec3 castNormal,castEye;uniform vec3 castDirection,castEdge,castShade;\n"+shader.fragmentShader.replace("#include <colorspace_fragment>","").replace("#include <opaque_fragment>",`
           vec3 cn=normalize(castNormal);
           vec3 cl=normalize(mat3(viewMatrix)*castDirection);
-          float lightBand=smoothstep(-.15,.12,dot(cn,cl));
+          float lightBand=smoothstep(-.31,.23,dot(cn,cl));
           float rimBand=pow(1.-clamp(dot(cn,normalize(castEye)),0.,1.),3.);
-          outgoingLight*=mix(castShade,vec3(1.02),lightBand);
-          outgoingLight+=castEdge*rimBand*(.4+.6*lightBand);
+          outgoingLight*=mix(castShade,vec3(1.),lightBand);
+          outgoingLight+=castEdge*rimBand*(.4+.6*lightBand)*min(diffuse,vec3(1.));
+          // Preserve hue and dress detail when key and rim overlap before bloom.
+          float peak=max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+          float excess=max(0.,peak-.82);
+          outgoingLight*=1.-(excess*excess)/((.18+excess)*max(peak,.001));
           #include <opaque_fragment>`);
       };
       mat.onBeforeRender=()=>{
@@ -85,22 +91,37 @@ export function bridge(rig,model,controls){
         if(direction.value.lengthSq()<.0001)direction.value.set(-.35,.8,.5);
         const rim=u._RimColor?.value,shadow=u._1stShadowColor?.value;
         // UberToon uses RGB radiance directly. Its fourth channel is often zero.
-        const gainEdge=part===0?.14:.32;
+        const gainEdge=part===0 ? .13 : .22;
         edge.value.set(rim?.x||0,rim?.y||0,rim?.z||0).clampScalar(0,1.35).multiplyScalar(gainEdge);
-        shade.value.set(shadow?.x??.8,shadow?.y??.8,shadow?.z??.8).clampScalar(.42,1).multiplyScalar(.32).addScalar(part===0?.55:.42);
+        shade.value.set(shadow?.x??.8,shadow?.y??.8,shadow?.z??.8).clampScalar(.42,1).multiplyScalar(part===0 ? .44 : .62).addScalar(part===0 ? .56 : .38);
         const ambient=u._AmbientColor?.value || key;
-        const power=u._MainLightIntensity?.value ?? 1;
+        const power=u._OverrideMainLightColor?.value ? (u._MainLightIntensity?.value ?? 1) : 1;
         const gain=(direct,fill)=>Math.min(1.18,Math.max(0,direct*power*.81+fill*.19));
         mat.color.setRGB(gain(key.x,ambient.x),gain(key.y,ambient.y),gain(key.z,ambient.z)).multiply(base);
       };
     }
     for(const [key,i] of Object.entries(rig.solver.av.bones))if(rig.nodes[i])source.set(key,rig.nodes[i]);
     sourceRoot.traverse(n=>{if(n.isMesh)n.layers.disableAll()});
+    // The head atlas is shared by hair, mouth and eyes. Split by the
+    // mesh role so the last mesh cannot overwrite the other light bindings.
+    const variants=new Map();
+    function materialFor(mat,node){
+      const name=node.name+" "+mat.name;
+      const part=/hair/i.test(name)?1:/face|eye|mouth|brow|head/i.test(name)?0:/skin/i.test(name)?3:2;
+      if(!variants.has(mat))variants.set(mat,new Map());
+      const parts=variants.get(mat);
+      if(!parts.has(part)){
+        const variant=parts.size?mat.clone():mat;
+        bindLight(variant,part);
+        parts.set(part,variant);
+      }
+      return parts.get(part);
+    }
     model.traverse(n=>{
       if(!n.isMesh)target.set(n.userData.originalName || n.name.replace(/__\d+$/, ""),n);
       if(n.isMesh){
         n.frustumCulled=false;
-        for(const mat of [n.material].flat())bindLight(mat);
+        n.material=Array.isArray(n.material)?n.material.map(mat=>materialFor(mat,n)):materialFor(n.material,n);
         if(n.morphTargetInfluences){
           let a=n;while(a&&a.userData.elichika_node==null)a=a.parent;
           if(a)morphs.set(a.userData.elichika_node,n.morphTargetInfluences);
@@ -111,7 +132,7 @@ export function bridge(rig,model,controls){
       (controls?.find(c=>c.id===id)?.targets||[]).map(t=>[morphs.get(t.node),t.index]));
     sourceRoot.add(model);
     sourceRoot.updateWorldMatrix(true, true);
-    const rootQ = new T.Quaternion(), invRoot = new T.Quaternion(), q = new T.Quaternion();
+    const rootQ = new T.Quaternion(), invRoot = new T.Quaternion();
     sourceRoot.getWorldQuaternion(rootQ);
     invRoot.copy(rootQ).invert();
     const pairs = [];
@@ -162,11 +183,12 @@ export function bridge(rig,model,controls){
     const inverseParent = new T.Matrix4();
     const sourceRest = sourceRoot.worldToLocal(hips.from.getWorldPosition(new T.Vector3()));
     const targetRest = sourceRoot.worldToLocal(hips.to.getWorldPosition(new T.Vector3()));
-    const localHip = new T.Vector3(), rotation = new T.Quaternion(), parent = new T.Quaternion();
+    const localHip = new T.Vector3();
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     
 
     const fingers=window.HasunosoraRig.fingerMotion(T,byName);
+    const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
     const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName);
     const update = (time,mouth) => {
       sourceRoot.updateWorldMatrix(true, false);
@@ -177,14 +199,7 @@ export function bridge(rig,model,controls){
       hips.to.parent.updateWorldMatrix(true, false);
       inverseParent.copy(hips.to.parent.matrixWorld).invert();
       hips.to.position.copy(localHip.applyMatrix4(inverseParent));
-      for (const {from, to, sourceInverse, targetRest} of pairs) {
-        from.getWorldQuaternion(q);
-        rotation.copy(q).multiply(sourceInverse).multiply(targetRest);
-        to.parent.getWorldQuaternion(parent).invert();
-        to.quaternion.copy(parent.multiply(rotation)).normalize();
-      }
-
-      fingers();
+      rotatePose();
       solveLegs(time);
       const blink=Math.max(0,1-Math.abs((time%3.87)-2.1)/.09);
       channels.forEach((list,i)=>{for(const [weights,j] of list)if(weights)weights[j]=i===6?blink:mouth[i]});
