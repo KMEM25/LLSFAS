@@ -568,6 +568,8 @@ const hasuFaces = new Map([
   [101043, "./faces/Hime.webp"],
   [101051, "./faces/Izumi.webp"],
   [101052, "./faces/Ceras.webp"],
+  [109012, "./faces/Maika.webp"],
+  [109013, "./faces/Aoi.webp"],
 ]);
 async function showImage(image, src) {
   const token = artwork.get(image);
@@ -1586,6 +1588,17 @@ async function start() {
   $("library-status").textContent = tr("곡 목록을 불러오는 중…");
   try {
     catalog = await api("/api/catalog");
+    // The archived catalog predates the two winter uniform exports.
+    for (const [id, suit, name, ja, en, color] of [
+      [109012,4001901201,"킨조 마이카","錦上 マイカ","Maika Kinjo","#f283a3"],
+      [109013,4001901301,"레이사와 아오이","令沢 葵","Aoi Reisawa","#589cca"]
+    ]) {
+      if (catalog.members.some(m => m.id === id)) continue;
+      catalog.members.push({id, group:4, name, names:{ja,en}, color, source:"hasu",
+        icon:hasuFaces.get(id), costumes:[{id:suit, name:"制服(冬)_上靴", source:"hasu",
+          names:{ja:"制服(冬)_上靴",en:"Winter uniform (indoor shoes)"},
+          icon:dataUrl(`/api/hasu/thumbnail/${suit}.webp`)}]});
+    }
     mergePerformances();
     const query = new URLSearchParams(location.search).get("song");
     const match = fesCatalog.songs.find(v=>v.title===query||v.key===query);

@@ -8,7 +8,7 @@ window.mvDisplay=(()=>{
   try{
     const saved=JSON.parse(localStorage.getItem("mv-display-v1"));
     for(const [k,list] of Object.entries(choices))if(list.includes(saved?.[k]))settings[k]=saved[k];
-    settings.meter=saved?.meter===true;
+    // The FPS overlay is opt-in for the current page session.
   }catch{}
   const names={
     ko:["재생 설정","그래픽 품질","물리 효과","목표 프레임","실시간 FPS 표시","자동","낮음","보통","높음","가볍게","전체","닫기","실제 FPS는 화면 주사율과 기기 성능에 따라 달라집니다."],
@@ -50,7 +50,7 @@ window.mvDisplay=(()=>{
   dialog.onchange=()=>{
     for(const k in choices)settings[k]=el("mv-"+k).value;
     settings.meter=el("mv-meter").checked;
-    try{localStorage.setItem("mv-display-v1",JSON.stringify(settings))}catch{}
+    try{localStorage.setItem("mv-display-v1",JSON.stringify({quality:settings.quality,physics:settings.physics,rate:settings.rate}))}catch{}
     apply();
   };
   el("language").addEventListener("change",()=>queueMicrotask(labels));
