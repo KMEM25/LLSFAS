@@ -230,7 +230,8 @@ export function create(container,root,item) {
  function resize(){
    if(!stage)return;
    const scale=window.mvDisplay.ratio(container.clientHeight)/Math.min(window.devicePixelRatio,2);
-   stage.setResolution(scale);stage.resize();
+   if(stage.resolution===scale)stage.resize();
+   else stage.setResolution(scale);
  }
  return {
    dispose,resize,setVisible(v){visible=v;if(v)resize();idle()},
@@ -289,9 +290,11 @@ export function create(container,root,item) {
      stage.onRig=(cid,rig)=>{
        // Tsuzuri's March 2024 GLB has an extra Model offset above the
        // humanoid root. The motion solver already supplies world-space hips.
+       let bindOffset;
        if(rig.model.getObjectByName('3d_costume_3018102201')){
          const model=rig.model.getObjectByName('Model');
          if(model && Math.abs(model.position.y-.849063)<.001){
+           bindOffset=model.position.clone();
            model.position.set(0,0,0);
            model.updateMatrix();
          }
@@ -301,7 +304,7 @@ export function create(container,root,item) {
        prepareHands(rig,sub);
        if(!sub)rig.skirtPose=nativePose(rig);
        else if(rig.cloth){rig.cloth.dispose();rig.cloth=null}
-       if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls,sub.physics)}catch(e){rigError=e;throw e}}
+       if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls,sub.physics,bindOffset)}catch(e){rigError=e;throw e}}
      };
      stage.setCast(cast);
      const timeline=index.timelines[0].timeline;

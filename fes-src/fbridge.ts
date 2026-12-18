@@ -82,7 +82,7 @@ function addMemberOutlines(model){
   }
 }
 
-export function bridge(rig,model,controls,catalog){
+export function bridge(rig,model,controls,catalog,bindOffset){
     const springs=window.MVStudioPhysics?.create(model,catalog);
     let lastTime;
     const release=rig.release;
@@ -228,6 +228,9 @@ export function bridge(rig,model,controls,catalog){
     const rootTransform = new T.Matrix4();
     const inverseParent = new T.Matrix4();
     const sourceRest = sourceRoot.worldToLocal(hips.from.getWorldPosition(new T.Vector3()));
+    // The solver removes the Model translation for playback, but the
+    // original bind pose still needs it when computing the guest hip delta.
+    if(bindOffset)sourceRest.add(bindOffset);
     const targetRest = sourceRoot.worldToLocal(hips.to.getWorldPosition(new T.Vector3()));
     const localHip = new T.Vector3();
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
@@ -266,9 +269,12 @@ export function bridge(rig,model,controls,catalog){
       if(springs){
         const dt=time-lastTime;
         if(!Number.isFinite(dt)||dt<0||dt>.15)springs.reset("seek");
-        model.updateWorldMatrix(true,true);
-        springs.apply(time,dt>=0 && dt<=.15 ? Math.min(dt,1/30) : 1/60,{});
-        lastTime=time;
+        // Physics refreshes the subtree during capture or reapply.
+        // Light mode reuses secondary motion between 30 Hz solves.
+        // Body, fingers and leg contacts still follow every sampled pose.
+        const hold=dt>0 && dt<.032 && window.mvDisplay.light();
+        springs.apply(time,hold ? 0 : dt>=0 && dt<=.15 ? Math.min(dt,1/30) : 1/60,{});
+        if(!hold)lastTime=time;
       }
       for(let i=0;i<6;i++)for(const [weights,j] of channels[i])if(weights)weights[j]=mouth[i];
       for(const list of lids)for(const [weights,j] of list)if(weights)weights[j]=0;

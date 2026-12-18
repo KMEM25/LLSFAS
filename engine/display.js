@@ -15,7 +15,7 @@ window.mvDisplay=(()=>{
     ja:["再生設定","画質","物理演算","目標フレームレート","FPSを表示","自動","低","標準","高","軽量","フル","閉じる","実際のFPSは画面のリフレッシュレートと端末性能によって変わります。"],
     en:["Playback settings","Graphics","Physics","Frame limit","Show live FPS","Auto","Low","Medium","High","Light","Full","Close","Actual FPS depends on the display refresh rate and device performance."]
   };
-  let tier=small?1:2,slow=0,fast=0,last=0,count=0,due=0,seen=-1,active=false;
+  let tier=small?1:2,pressure=0,slow=0,fast=0,last=0,count=0,due=0,seen=-1,active=false;
   const level=()=>settings.quality==="auto"?Math.max(0,tier):choices.quality.indexOf(settings.quality)-1;
   const rate=()=>settings.rate==="auto"?60:Number(settings.rate);
   const light=()=>settings.physics==="light" || (settings.physics==="auto" && tier<=0);
@@ -60,6 +60,12 @@ window.mvDisplay=(()=>{
     ratio(height){
       const dpr=Math.min(2,devicePixelRatio||1);
       const i=level();
+      // Preserve high shading and AA. Trim only supersampling after sustained
+      // missed frames, with a slower recovery to avoid repeated reallocations.
+      if(mobile && settings.quality==="high" && pressure){
+        const full=Math.min(Math.max(dpr,1.5),1440/Math.max(1,height));
+        return Math.min(full,Math.max(1,full*(1-.1*pressure)));
+      }
       if(mobile && settings.quality==="auto" && i===1)
         return Math.min(Math.max(1,dpr*.9),900/Math.max(1,height));
       return Math.min([.78*dpr,dpr,Math.max(dpr,mobile?1.5:1.35)][i], [540,900,1440][i]/Math.max(1,height));
@@ -83,15 +89,18 @@ window.mvDisplay=(()=>{
       const fps=count*1000/elapsed;
       badge.textContent=Math.round(fps)+" FPS";
       count=0;last=now;
-      if(elapsed>2300 || ![settings.quality,settings.physics,settings.rate].includes("auto"))return;
+      const adaptive=mobile && settings.quality==="high";
+      if(elapsed>2300 || (!adaptive && ![settings.quality,settings.physics,settings.rate].includes("auto")))return;
       const target=Math.min(rate(),60);
       // Adapt graphics and physics without reducing the requested frame rate.
-      const limit=tier===0 ? .64 : .91;
+      const limit=tier===0 && !adaptive ? .64 : .91;
       slow=fps<target*limit?slow+1:0;
       fast=fps>target*.95?fast+1:0;
       const floor=0;
-      if((slow>=3 && tier>floor)||(fast>=15 && tier<2)){
-        tier+=slow>=3?-1:1;
+      if((slow>=3 && (tier>floor || adaptive && pressure<2))||(fast>=15 && (tier<2 || adaptive && pressure>0))){
+        const down=slow>=3;
+        tier=Math.max(0,Math.min(2,tier+(down?-1:1)));
+        if(adaptive)pressure=Math.max(0,Math.min(2,pressure+(down?1:-1)));
         queueMicrotask(apply);
       }
     }
