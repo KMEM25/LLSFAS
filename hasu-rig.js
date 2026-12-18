@@ -113,7 +113,7 @@
     const id=String(url).match(/(\d{10})\.glb/);
     const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
     if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=26');
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=27');
       tagGltfOrigNames(g);
       // The studio uses Three r128, before BufferAttribute.getComponent.
       g.scene.traverse(n=>{

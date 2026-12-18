@@ -198,6 +198,22 @@ function skirtPose(rig) {
  };
 }
 
+// The exported concerts omit the shared foot texture. Generate a soft
+// four-lobed contact mask once and let Reader place it on each foot.
+let shadowUrl;
+function contactMask(){
+ if(shadowUrl)return shadowUrl;
+ const canvas=document.createElement('canvas');
+ canvas.width=canvas.height=128;
+ const ctx=canvas.getContext('2d'),image=ctx.createImageData(128,128);
+ for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+   const u=((x-63.5)/64)**2,v=((y-63.5)/64)**2;
+   image.data[(128*y+x)*4+3]=Math.round(37.5*(Math.exp(-7*u-34*v)+Math.exp(-34*u-7*v)));
+ }
+ ctx.putImageData(image,0,0);
+ return shadowUrl=canvas.toDataURL();
+}
+
 export function create(container,root,item) {
  let stage,store,start,time=0,visible=false,playing=false,frame,observer,serial=0;
  const base=root+'/'+item.date;
@@ -240,6 +256,10 @@ export function create(container,root,item) {
      // Some early exports flag a switcher track without shipping camera.json.
      index.camera = Boolean(index.camera && item.cam);
      index.dmx=item.dmx;
+     index.shadowUrl=contactMask();
+     index.rendererFile=['fes-20241028-2','fes-20250629'].includes(item.date)?'renderers-v2.json':'renderers.json';
+     // Older exports lack visibility commands. Preserve all explicit switches.
+     for(const m of index.members)m.footShadow??=[];
      start=index.timelines[0].start;
      store=new ChunkStore(base,index);store.prefetch(start);
      stage=new LiveStage(container,store,index,root,base);stage.useAstc=false;stage.cullMembers=true;
