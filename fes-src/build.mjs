@@ -28,12 +28,23 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  .replace('fetch(`${this.assetBase}/stage/probe-decode.json`)','stageData("stage/probe-decode.json")')
  .replace('fetch(`${this.liveBase}/effects.json`)','stageData(`${this.liveBase}/effects.json`)')
  .replace('fetch(`${base}/${id}.json`)','stageData(`stage-fx/${id}.json`)')
+ .replace('const base = `${this.assetBase}/crowd`;','if(!this.index.hasCrowd)return;const base = this.index.sharedRoot+"/crowd";')
+ .replace('this.index.timelines?.length\n        ? fetch(`${this.liveBase}/audience.json`)','this.index.hasAudienceTracks\n        ? fetch(`${this.index.sharedLive}/audience.json`)')
+ .replace('new AudienceTimeline(data, this.index.timelines, this.liveBase,','new AudienceTimeline(data, this.index.timelines, this.index.sharedLive,')
+ .replace('void this.loadScreens();','if(this.index.hasScreens)void this.loadScreens();')
  .replace('this.applyPose(rig, pose);','rig.release?.();this.applyPose(rig, pose);rig.skirtPose?.();rig.sifas?.(t,this.lips.sample(src.cid,t),blinkAt(m.cid,t),rig.face,this.faceExpression(rig,src,t));')
  .replace('else if (this.onAir && (this.cameraTrack || this.timelineCams)) this.applyBroadcastCamera(t);',
    'else if (this.onAir && (this.cameraTrack || this.timelineCams)) {this.applyBroadcastCamera(t);this.autoCamera?.(t,true);}')
- .replace('else this.controls.update();\n    this.render();','else if(this.onAir && this.autoCamera)this.autoCamera(t);else this.controls.update();\n    this.render();')
+ .replace('else this.controls.update();','else if(this.onAir && this.autoCamera)this.autoCamera(t);else this.controls.update();')
  .replace('await fetch(`${this.assetBase}/stage/${stage}_timed.json`)','await (stage==="3d_stage_02"?fetch(`${this.assetBase}/stage/${stage}_timed.json`):Promise.resolve(new Response(null,{status:404})))')
  .replace('await fetch(`${this.liveBase}/props.json`)','await Promise.resolve(new Response(null,{status:404}))')
  .replace('await fetch(`${this.liveBase}/renderers.json`)','await (this.index.rendererFile==="renderers-v2.json"?stageData(`${this.liveBase}/renderers.json`):this.index.dmx?fetch(`${this.liveBase}/renderers.json`):Promise.resolve(new Response(null,{status:404})))')
  .replace('await fetch(`${this.liveBase}/dmx.json`)','await (this.index.dmx?fetch(`${this.liveBase}/dmx.json`):Promise.resolve(new Response(null,{status:404})))')}));
 }}]});
+
+// Reader updates must not silently disconnect the non-broadcast camera path.
+const compiled=readFileSync("engine/fes.js","utf8");
+for(const hook of ["autoCamera","hasAudienceTracks","hasCrowd","hasScreens"]){
+ if(compiled.split(hook).length-1 < (hook==="autoCamera"?4:2))
+   throw Error("Missing LiveStage integration: "+hook);
+}

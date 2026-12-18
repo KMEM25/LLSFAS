@@ -234,7 +234,7 @@ export function create(container,root,item) {
  }
  return {
    dispose,resize,setVisible(v){visible=v;if(v)resize();idle()},
-   setPlaying(v){playing=v;idle()},seek(t){time=t;draw()},playbackFrame(t){time=t;draw()},
+   setPlaying(v){playing=v;if(stage){stage.playback.playing=v;stage.invalidate();}idle()},seek(t){time=t;draw()},playbackFrame(t){time=t;draw()},
    setCamera(mode){stage?.setOnAir(mode!=='orbit');idle()},resetOrbit(){stage?.setCamera('front');idle()},
    freeView:{state:()=>({distance:stage.controls.getDistance()}),setDistance(d){
     const target=stage.controls.target;
@@ -256,13 +256,18 @@ export function create(container,root,item) {
      // Some early exports flag a switcher track without shipping camera.json.
      index.camera = Boolean(index.camera && item.cam);
      index.dmx=item.dmx;
+     index.sharedRoot=root.replace(/\/v1$/, '/v2');
+     index.sharedLive=index.sharedRoot+'/'+item.date;
+     index.hasCrowd=/^3d_stage_(26|30|33|35|36|37|38|39)$/.test(index.stage);
+     index.hasAudienceTracks=/^fes-(20241028-2|20250629|20251031|20251228|20260330)$/.test(item.date);
+     index.hasScreens=/^fes-(20250126(-2)?|20251031)$/.test(item.date);
      index.shadowUrl=contactMask();
      index.rendererFile=['fes-20241028-2','fes-20250629'].includes(item.date)?'renderers-v2.json':'renderers.json';
      // Older exports lack visibility commands. Preserve all explicit switches.
      for(const m of index.members)m.footShadow??=[];
      start=index.timelines[0].start;
      store=new ChunkStore(base,index);store.prefetch(start);
-     stage=new LiveStage(container,store,index,root,base);stage.useAstc=false;stage.cullMembers=true;
+     stage=new LiveStage(container,store,index,root,base);stage.playback.playing=playing;stage.useAstc=false;stage.cullMembers=true;
      if(!stage.textureCap && index.members.length>=5)stage.textureCap=1024;
      if(item.changes || (index.members.length>=9 && (stage.lowMemory || matchMedia("(pointer: coarse)").matches)))stage.textureCap=512;
      observer=new ResizeObserver(resize);observer.observe(container);
