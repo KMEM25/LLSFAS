@@ -114,9 +114,31 @@
     };
     return sim;
   }
+  // Sachi's six legacy GLBs retain the highlight index buffer and texture,
+  // but omit the second primitive. It shares all vertex and blink attributes.
+  function restoreEyeHighlight({json}){
+    const material=json.materials?.findIndex(m=>m.name==="SCSch017Sac_EyeHi_MT");
+    if(material>=0){
+      const hi=json.materials[material],unity=hi.extras?.unity;
+      const tex=unity?.textures?._HighlightMainTex;
+      const eye=json.meshes.find(m=>m.name==="Eye");
+      const base=eye?.primitives[0],indices=base?.indices+1;
+      const index=json.accessors?.[indices];
+      if(tex && eye?.primitives.length===1 && json.materials[base.material].name==="SCSch017Sac_Eye_MT"
+          && index?.type==="SCALAR" && index.count===408){
+        hi.pbrMetallicRoughness={baseColorTexture:{index:tex.index},metallicFactor:0};
+        hi.alphaMode="BLEND";
+        unity.shader="Character/ToonShader_CharacterHighlight";
+        unity.textures._MainTexture=tex;
+        eye.primitives.push({...base,indices,material});
+      }
+    }
+    return {name:"SachiEyeHighlight"};
+  }
   const dynamics=new WeakMap();
   async function load(T, url) {
     const loader = new T.GLTFLoader();
+    loader.register(restoreEyeHighlight);
     loader.register((parser) => {
       const morphs = new Set((parser.json.meshes || []).flatMap((mesh) => mesh.primitives
         .flatMap((primitive) => (primitive.targets || []).flatMap((target) => Object.values(target)))));
@@ -136,7 +158,7 @@
     const id=String(url).match(/(\d{10})\.glb/);
     const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
     if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=31');
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=32');
       tagGltfOrigNames(g);
       // The studio uses Three r128, before BufferAttribute.getComponent.
       g.scene.traverse(n=>{
@@ -1127,5 +1149,5 @@
     } };
   }
 
-  window.HasunosoraRig = { create, load, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
+  window.HasunosoraRig = { create, load, restoreEyeHighlight, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
 })();
