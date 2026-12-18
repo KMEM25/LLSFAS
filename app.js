@@ -556,6 +556,19 @@ const pickerIcons = nearbyImages($("picker-items"), "100px 0px");
 const artwork = new WeakMap();
 // These four cropped originals also occur in older icon bundles.
 const fullBodyIcons = new Set([6011102108,6011102205,6018102201,6024105101]);
+const hasuFaces = new Map([
+  [101021, "./faces/Kozue.webp"],
+  [101022, "./faces/Tsuzuri.webp"],
+  [101023, "./faces/Megumi.webp"],
+  [101031, "./faces/Kaho.webp"],
+  [101032, "./faces/Sayaka.webp"],
+  [101033, "./faces/Rurino.webp"],
+  [101041, "./faces/Ginko.webp"],
+  [101042, "./faces/Kosuzu.webp"],
+  [101043, "./faces/Hime.webp"],
+  [101051, "./faces/Izumi.webp"],
+  [101052, "./faces/Ceras.webp"],
+]);
 async function showImage(image, src) {
   const token = artwork.get(image);
   const {kind,id} = token;
@@ -563,7 +576,7 @@ async function showImage(image, src) {
     image.src=dataUrl("/api/hasu/full/"+id+".webp");
     return;
   }
-  const direct = kind === "member" ? packs?.members[id] :
+  const direct = kind === "member" ? hasuFaces.get(id) || packs?.members[id] :
     kind === "costume" ? lastSongPack?.defaults[id] : null;
   if (direct) { image.src = direct; return; }
   const file = packs?.[kind === "cover" ? "covers" : "costumes"]?.[id];
@@ -835,9 +848,14 @@ function iconImage(kind, item, observer) {
   image.loading = "lazy";
   image.decoding = "async";
   image.onerror = () => {
+    if (kind === "member" && hasuFaces.has(item.id) && !image.dataset.fallback) {
+      image.dataset.fallback = "true";
+      image.src = packs?.members[item.id] || dataUrl(item.icon || `/api/icon/member/${item.id}?v=2`);
+      return;
+    }
     if (kind === "costume" && item.member && !image.dataset.fallback) {
       image.dataset.fallback = "true";
-      image.src = dataUrl(members.get(item.member)?.icon || `/api/icon/member/${item.member}?v=2`);
+      image.src = hasuFaces.get(item.member) || dataUrl(members.get(item.member)?.icon || `/api/icon/member/${item.member}?v=2`);
       return;
     }
     image.hidden = true;
