@@ -57,7 +57,7 @@
   ]);
   let clothSequence=0;
   function protectCloth(root,sim,costume){
-    let phase=clothSequence++ & 1;
+    let phase=clothSequence++;
     if(!sim)return sim;
     const hair=[],legs={},caps=[],panels=[];
     const sachi=costume.endsWith("900701");
@@ -77,13 +77,20 @@
     const hip=legs.LUpLeg, knee=legs.LLeg;
     const point=hip?.position.clone(),base=point?.clone();
     const update=sim.update.bind(sim),reset=sim.reset.bind(sim);
-    let initialized=false,pending=0;
-    sim.reset=()=>{pending=0;initialized=false;reset()};
+    let initialized=false,pending=0,interval=1/60;
+    sim.reset=()=>{pending=0;interval=1/60;initialized=false;reset()};
     sim.update=dt=>{
       pending+=dt;
       // Refresh immediately on seek/reset and when the last sample is old.
-      phase^=1;
-      if(initialized && phase && dt>0 && pending<.042 && window.mvDisplay?.stagger?.())return;
+      const display=window.mvDisplay;
+      const stagger=display?.stagger?.();
+      // Do not reschedule the entire cast after a single late tick.
+      // Use sustained playback cadence to choose two or three phases.
+      if(dt>0 && dt<.1)interval+=(dt-interval)*.125;
+      const heavy=stagger && sim.stats?.meshes && sim.stats.particles>=300 && interval<.029;
+      phase++;
+      if(initialized && heavy && dt>0 && pending<.075 && phase%3)return;
+      if(initialized && !heavy && (phase&1) && dt>0 && pending<.042 && stagger)return;
       if(initialized && dt>0 && pending<.032 && window.mvDisplay?.light())return;
       dt=pending;pending=0;
       for(const cap of caps){
@@ -162,7 +169,7 @@
     const id=String(url).match(/(\d{10})\.glb/);
     const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
     if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=35');
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=36');
       tagGltfOrigNames(g);
       // The studio uses Three r128, before BufferAttribute.getComponent.
       g.scene.traverse(n=>{

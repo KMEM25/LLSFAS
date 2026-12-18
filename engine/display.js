@@ -22,8 +22,8 @@ window.mvDisplay=(()=>{
   let guestCount=0;
   // A recovered render scale does not imply enough CPU time to simulate
   // nine guest outfits together. Keep their update phases independent of DPR.
-  const spread=()=>mobile && active && settings.quality==="high" &&
-    (pressure>0 || (guestCount>=6 && rate()===60));
+  const spread=()=>active && settings.quality==="high" &&
+    ((mobile && pressure>0) || (guestCount>=6 && (rate()===60 || !mobile)));
   function labels(){
     const n=names[language];
     for(const b of document.querySelectorAll(".display-button"))b.title=b.ariaLabel=n[0];

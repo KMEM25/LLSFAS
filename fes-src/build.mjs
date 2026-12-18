@@ -10,7 +10,23 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  // particles as well as output vertices, even for a mesh with no active verts.
  b.onLoad({filter:/cloth\.ts$/},({path})=>{
    const source=readFileSync(path,"utf8").replaceAll("\r\n","\n");
-   const contents=source.replace(
+   // Cloth positions are bounded Float32 stage coordinates. Avoid the
+   // variable-arity scaled norm inside each link and collision iteration.
+   const contents=("function clothNorm(x:number,y:number,z=0){return Math.sqrt(x*x+y*y+z*z)}\n"+source)
+     .replaceAll("Math.hypot(", "clothNorm(")
+     .replace("posAttr: clonedAttr,", `posAttr: clonedAttr.setUsage(THREE.DynamicDrawUsage),
+        firstFloat: activeList.length ? activeList.reduce((a,b)=>Math.min(a,b))*3 : 0,
+        endFloat: activeList.length ? (activeList.reduce((a,b)=>Math.max(a,b))+1)*3 : 0,`)
+     .replace("t.posAttr.needsUpdate = true;", `if(t.endFloat>0){
+        // Three r128 resets the range after each GPU upload. Restores also
+        // only touch vertices in this same immutable span.
+        if(t.posAttr.updateRange){
+          t.posAttr.updateRange.offset=t.firstFloat;
+          t.posAttr.updateRange.count=t.endFloat-t.firstFloat;
+        }
+        t.posAttr.needsUpdate=true;
+      }`)
+     .replace(
      "for (let b = 0; b < bones.length; b++) {\n      _mA.multiplyMatrices(bones[b].matrixWorld, invs[b]).multiply(mesh.bindMatrix);",
      `if (!target.usedJoints) {
         const used = new Set();
