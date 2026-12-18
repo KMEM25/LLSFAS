@@ -3,10 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#211a2e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="스쿠스타 MV">
 <title>스쿠스타 MV 뷰어</title>
 <link rel="icon" type="image/png" sizes="288x288" href="./favicon.png">
 <link rel="apple-touch-icon" href="./favicon.png">
-<link rel="stylesheet" href="./style.css?v=24">
+<link rel="stylesheet" href="./style.css?v=25">
 <script defer src="./engine/vendor/three-r128/three.min.js"></script>
 <script defer src="./engine/vendor/three-r128/OrbitControls.js"></script>
 <script defer src="./engine/vendor/three-r128/GLTFLoader.js"></script>
@@ -137,11 +142,11 @@
 <script defer src="./engine/fes-catalog.js?v=4"></script>
 <script defer src="./engine/display.js?v=2"></script>
 <script defer src="./app.js?v=48"></script>
-<script defer src="./engine/formation.js?v=6"></script>
+<script defer src="./engine/formation.js?v=7"></script>
 </head>
 <body>
 <header><div class="shell top">
-<a href="./" class="brand"><span aria-hidden="true">♫</span><strong id="brand-label">스쿠스타 MV 뷰어</strong></a>
+<a href="./" class="brand"><img src="./favicon.png" alt="" width="33" height="33"><strong id="brand-label">스쿠스타 MV 뷰어</strong></a>
 <div class="header-options">
   <span id="background-progress" role="status" hidden></span>
   <div id="preview-controls">

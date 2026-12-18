@@ -20,7 +20,7 @@ header { border-bottom: 1px solid #edd8e3; background: #fffafbf2; }
 #background-progress { color: var(--muted); font-size: 11px; text-align: right; }
 #language { font: inherit; font-size: 13px; color: inherit; padding: 5px; border: 1px solid var(--edge); border-radius: 7px; background: var(--panel); }
 .brand { display: flex; gap: 8px; align-items: center; color: inherit; font-size: 15px; text-decoration: none; }
-.brand span { display: grid; width: 33px; height: 33px; place-items: center; color: white; background: linear-gradient(145deg,#a04d95,#683c91); border-radius: 11px; }
+.brand img { display:block; flex:none; border-radius:22%; }
 .heading { margin: 30px 0 22px; }
 .heading p { margin: 0 0 6px; color: #74466f; font-weight: 650; }
 h1 { margin: 0; font-size: clamp(30px,4.5vw,54px); line-height: 1.08; letter-spacing: -.05em; }

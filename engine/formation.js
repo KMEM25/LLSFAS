@@ -269,8 +269,21 @@
       await screen.orientation.lock("landscape");
     } catch { /* Mobile Safari may require manual rotation. */ }
   }
+  const installed = () => navigator.standalone ||
+    matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
+  async function orientApp() {
+    if (!installed() || document.hidden) return;
+    try { await screen.orientation?.lock?.("landscape"); }
+    catch { /* The OS may require manual rotation. */ }
+  }
+  window.addEventListener("pageshow", orientApp);
+  document.addEventListener("visibilitychange", orientApp);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) orientApp();
+  });
   $("wide").onclick = () => document.fullscreenElement ? document.exitFullscreen() : wide();
   $("open-lineup").addEventListener("click",()=>{
-    if (matchMedia("(pointer:coarse)").matches) wide();
+    if (installed()) orientApp();
+    else if (matchMedia("(pointer:coarse)").matches) wide();
   });
 })();

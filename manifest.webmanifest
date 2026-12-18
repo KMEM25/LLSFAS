@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "스쿠스타 MV 뷰어",
+  "short_name": "스쿠스타 MV",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#fff7fa",
+  "theme_color": "#211a2e",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
