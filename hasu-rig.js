@@ -813,7 +813,7 @@
 
   // Convert local finger deltas through the two rest palms. This preserves
   // individual spread and curl without adding the animated wrist twice.
-  function fingerMotion(T,pairs) {
+  function fingerMotion(T,pairs,stabilize=false) {
     const tracks=[];
     const pos=n=>n.getWorldPosition(new T.Vector3());
     const rot=n=>n.getWorldQuaternion(new T.Quaternion());
@@ -846,7 +846,29 @@
         tracks.push({from,to,pre:to.quaternion.clone().multiply(basis).multiply(from.quaternion.clone().invert()),post:basis.invert()});
       }
     }
-    const apply=()=>{for(const t of tracks)t.to.quaternion.copy(t.pre).multiply(t.from.quaternion).multiply(t.post).normalize()};
+    // Filter only the retargeted Fes fingers, in joint-local coordinates.
+    // Keep history separate from the microphone grip applied after the pose.
+    const target=new T.Quaternion();
+    let last=NaN;
+    if(stabilize)for(const t of tracks)t.prev=t.to.quaternion.clone();
+    const apply=time=>{
+      const dt=time-last;
+      const smooth=stabilize && dt>=0 && dt<.12;
+      const blend=smooth ? 1-Math.exp(-dt/.025) : 1;
+      const limit=dt*4*Math.PI;
+      for(const t of tracks){
+        target.copy(t.pre).multiply(t.from.quaternion).multiply(t.post).normalize();
+        if(stabilize){
+          if(!Number.isFinite(target.w+target.x+target.y+target.z))target.copy(t.prev);
+          if(smooth){
+            const angle=t.prev.angleTo(target);
+            if(angle>1e-6)t.prev.slerp(target,Math.min(blend,limit/angle));
+          }else t.prev.copy(target);
+          t.to.quaternion.copy(t.prev);
+        }else t.to.quaternion.copy(target);
+      }
+      last=time;
+    };
     apply.targets=new Set(tracks.map(t=>t.to));
     return apply;
   }
@@ -871,7 +893,7 @@
       work.push({...pair,end:steps.length});
     }
     const p=new T.Vector3(),s=new T.Vector3(),q=new T.Quaternion(),parent=new T.Quaternion();
-    return ()=>{
+    return time=>{
       let i=0;
       for(const {from,to,sourceInverse,targetRest,end} of work){
         while(i<end)steps[i++].updateWorldMatrix(false,false);
@@ -879,7 +901,7 @@
         to.parent.matrixWorld.decompose(p,parent,s);
         to.quaternion.copy(parent.invert().multiply(q.multiply(sourceInverse).multiply(targetRest))).normalize();
       }
-      fingers();
+      fingers(time);
     };
   }
 

@@ -86,6 +86,7 @@ button:disabled { opacity: .55; cursor: default; }
 .slot-name { max-width: 100%; text-align: center; overflow-wrap: anywhere; font-size: 11px; line-height: 1.25; }
 .icon-image { position: relative; display: grid; place-items: center; width: 75px; max-width: 100%; height: 75px; overflow: hidden; border-radius: 8px; color: #753f78; background: color-mix(in srgb,var(--member,#b784cf) 16%,#f9eefa); }
 .icon-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: color-mix(in srgb,var(--member,#b784cf) 16%,#f9eefa); }
+.hasu-outfit img:not([data-fallback]) { transform: translateY(8%) scale(2.08); }
 .icon-fallback { font-weight: 750; }
 .lineup-footer { display: flex; justify-content: flex-end; margin-top: 16px; }
 #apply { min-width: 160px; min-height: 46px; }

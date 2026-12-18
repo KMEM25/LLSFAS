@@ -568,6 +568,7 @@ const hasuFaces = new Map([
   [101043, "./faces/Hime.webp"],
   [101051, "./faces/Izumi.webp"],
   [101052, "./faces/Ceras.webp"],
+  [109007, "./faces/Sachi.webp"],
   [109012, "./faces/Maika.webp"],
   [109013, "./faces/Aoi.webp"],
 ]);
@@ -841,6 +842,7 @@ function updateSongHeading() {
 function iconImage(kind, item, observer) {
   const frame = document.createElement("span");
   frame.className = "icon-image";
+  if (kind === "costume" && item.source === "hasu") frame.classList.add("hasu-outfit");
   const fallback = document.createElement("span");
   fallback.className = "icon-fallback";
   fallback.setAttribute("aria-hidden", "true");
@@ -1339,7 +1341,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=22");
+      const fes = await import("./engine/fes.js?v=23");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {
@@ -1598,6 +1600,20 @@ async function start() {
         icon:hasuFaces.get(id), costumes:[{id:suit, name:"制服(冬)_上靴", source:"hasu",
           names:{ja:"制服(冬)_上靴",en:"Winter uniform (indoor shoes)"},
           icon:dataUrl(`/api/hasu/thumbnail/${suit}.webp`)}]});
+    }
+    if (!catalog.members.some(m => m.id === 109007)) {
+      const outfits = [
+        [4001900701,"동복 (실내화)","制服(冬)・上靴","Winter uniform"],
+        [4002900701,"하복 (실내화)","制服(夏)・上靴","Summer uniform"],
+        [4004900701,"동계 체육복","体操服(冬)","Winter tracksuit"],
+        [4007900701,"학교 지정 코트","学院指定コート","School coat"],
+        [4008900701,"동복 (완장 없음)","制服(冬)・腕章なし","Winter uniform (no armband)"],
+        [5020900701,"가을·겨울 외출복","外出着(秋冬)・コートなし","Autumn/winter casual"]
+      ];
+      catalog.members.push({id:109007,group:4,name:"오가미 사치",source:"hasu",
+        names:{ja:"大賀美 沙知",en:"Sachi Ogami"},color:"#899657",icon:hasuFaces.get(109007),
+        costumes:outfits.map(([id,name,ja,en])=>({id,name,names:{ja,en},source:"hasu",
+          icon:dataUrl(`/api/hasu/thumbnail/${id}.webp`)}))});
     }
     mergePerformances();
     const query = new URLSearchParams(location.search).get("song");

@@ -229,7 +229,7 @@ export function bridge(rig,model,controls){
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     
 
-    const fingers=window.HasunosoraRig.fingerMotion(T,byName);
+    const fingers=window.HasunosoraRig.fingerMotion(T,byName,true);
     const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
     const solveLegs=window.HasunosoraRig.lowerBody(T,model,byName,true,true);
     addMemberOutlines(model);
@@ -257,7 +257,7 @@ export function bridge(rig,model,controls){
       hips.to.parent.updateWorldMatrix(true, false);
       inverseParent.copy(hips.to.parent.matrixWorld).invert();
       hips.to.position.copy(localHip.applyMatrix4(inverseParent));
-      rotatePose();
+      rotatePose(time);
       solveLegs(time);
       for(let i=0;i<6;i++)for(const [weights,j] of channels[i])if(weights)weights[j]=mouth[i];
       for(const list of lids)for(const [weights,j] of list)if(weights)weights[j]=0;
