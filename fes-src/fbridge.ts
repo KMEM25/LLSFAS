@@ -267,10 +267,27 @@ export function bridge(rig,model,controls){
     };
     // Retain the prop's authored axes. Translate its grip with the new palm.
     const a=new T.Vector3(), b=new T.Vector3();
+    // Some avatars omit finger entries from their humanoid table.
+    // Resolve both palm anchors once from the same bones as fingerMotion.
+    const palms=new Map();
+    function middle(root){
+      let joint;
+      root.traverse(n=>{
+        const key=n.userData.originalName||n.name.replace(/__\d+$/,"");
+        if(/HandMiddle(?:_0)?1$/i.test(key))joint=n;
+      });
+      return joint;
+    }
+    for(const side of ["Left","Right"]){
+      const hand=byName.get(side+"Hand");
+      if(!hand)continue;
+      const from=middle(hand.from),to=middle(hand.to);
+      if(from&&to)palms.set(side+"Hand",{from,to});
+    }
     update.place=(name,pos)=>{
       const pair=byName.get(name);
       if(!pair)return;
-      const finger=byName.get(name.replace(/Hand$/, "MiddleProximal"));
+      const finger=palms.get(name);
       pair.to.getWorldPosition(a);
       if(finger && finger!==pair){
         a.lerp(finger.to.getWorldPosition(b),.65);

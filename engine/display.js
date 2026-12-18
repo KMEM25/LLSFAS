@@ -4,7 +4,7 @@ window.mvDisplay=(()=>{
   const mobile=matchMedia("(pointer: coarse)").matches;
   const small=mobile && (navigator.deviceMemory<=4 || navigator.hardwareConcurrency<=4);
   const settings={quality:"auto",physics:"auto",rate:"auto",meter:false};
-  const choices={quality:["auto","low","medium","high"],physics:["auto","light","full"],rate:["auto","30","60","120"]};
+  const choices={quality:["auto","low","medium","high"],physics:["auto","light","full"],rate:["auto","60","90","120"]};
   try{
     const saved=JSON.parse(localStorage.getItem("mv-display-v1"));
     for(const [k,list] of Object.entries(choices))if(list.includes(saved?.[k]))settings[k]=saved[k];
@@ -17,7 +17,7 @@ window.mvDisplay=(()=>{
   };
   let tier=small?1:2,slow=0,fast=0,last=0,count=0,due=0,seen=-1,active=false;
   const level=()=>settings.quality==="auto"?Math.max(0,tier):choices.quality.indexOf(settings.quality)-1;
-  const rate=()=>settings.rate==="auto"?(tier<0?30:60):Number(settings.rate);
+  const rate=()=>settings.rate==="auto"?60:Number(settings.rate);
   const light=()=>settings.physics==="light" || (settings.physics==="auto" && tier<=0);
   function labels(){
     const n=names[language];
@@ -85,12 +85,11 @@ window.mvDisplay=(()=>{
       count=0;last=now;
       if(elapsed>2300 || ![settings.quality,settings.physics,settings.rate].includes("auto"))return;
       const target=Math.min(rate(),60);
-      // Reduce GPU load before cutting cloth cadence. Only cap at 30
-      // when sustained throughput remains far below 60 at minimum quality.
+      // Adapt graphics and physics without reducing the requested frame rate.
       const limit=tier===0 ? .64 : .91;
       slow=fps<target*limit?slow+1:0;
       fast=fps>target*.95?fast+1:0;
-      const floor=settings.rate==="auto"?-1:0;
+      const floor=0;
       if((slow>=3 && tier>floor)||(fast>=15 && tier<2)){
         tier+=slow>=3?-1:1;
         queueMicrotask(apply);
