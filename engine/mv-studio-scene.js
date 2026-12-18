@@ -498,7 +498,13 @@
         if (useLive && settings.stage_overlay_effect !== false) {
           const particles = stageLens?.sortEntries(20);
           if (particles?.length || records.some((record) => record.stageOverlay?.hasVisible())) {
-            overlay?.draw(scene, particles?.length ? camera => sortTransparentParticles(camera, particles) : undefined);
+            // Layer 20 belongs to stage effects. Skip the cast's bone trees
+            // for this second camera without touching individual mesh layers.
+            const visibleCast = actors.visible;
+            actors.visible = false;
+            try {
+              overlay?.draw(scene, particles?.length ? camera => sortTransparentParticles(camera, particles) : undefined);
+            } finally { actors.visible = visibleCast; }
           }
         }
         if (useLive && screenFadeEnabled && project?.source?.kind === "game") {
@@ -774,6 +780,10 @@
       visible.forEach(({mesh}, rank) => { mesh.renderOrder = 3010 + rank * .01; });
     }
 
+    // Bounds are evaluated per camera after the pose, including for split shots.
+    // Keep simulating off-screen actors so cuts never reset hair or cloth.
+    const castFrustum = new T.Frustum(), castProjection = new T.Matrix4();
+    const actorBounds = new T.Sphere();
     function renderScene(camera) {
       if (!stageBreak?.sort(camera, stageSpeedBack?.displaySortEntries)) stageSpeedBack?.sort(camera);
       stageDisplayLights?.sort(camera);
@@ -792,7 +802,7 @@
       const { width, height } = renderer.domElement;
       if (camera !== liveCamera || renderer.shadowMap.enabled || !width || !height || projection[8] || projection[9] ||
           projection[11] !== -1 || projection[15] !== 0 || !(projection[0] > 0.001 && projection[5] > 0.001) ||
-          !records.some((record) => record.skinBounds?.length)) {
+          !records.some((record) => record.skinBounds?.length || record.hasuRig)) {
         drawWorld(scene, camera, records, project?.quality?.mode);
         return;
       }
@@ -801,6 +811,15 @@
       camera.updateMatrixWorld();
       scene.autoUpdate = false;
       try {
+        castFrustum.setFromProjectionMatrix(castProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+        for (const {hasuRig:rig} of records) if (rig?.model.visible) {
+          actorBounds.center.setFromMatrixPosition(rig.pelvis.matrixWorld);
+          actorBounds.radius = 1.7 * rig.model.matrixWorld.getMaxScaleOnAxis();
+          if (actorBounds.radius >= 1.4 && !castFrustum.intersectsSphere(actorBounds)) {
+            rig.model.visible = false;
+            culled.push(rig.model);
+          }
+        }
         for (const record of records) for (const entry of record.skinBounds || []) {
           if (outsideCamera(entry, camera, width, height, bounds, skinMatrix, boneMatrix)) {
             entry.mesh.visible = false;
@@ -2713,8 +2732,10 @@
       // local rotation this frame's Update job wrote (simulatedPose), unless the
       // timeline animates it. The targets keep the result until the next update
       // hook, whose job reads them as the parents of their swing chains.
+      // Guest rigs update the donor chains on demand (contact, gaze and
+      // retargeting), then refresh the visible skeleton after posing it.
       for (const record of records) record.constraints?.apply(record.physics?.simulatedPose?.() || null,
-        () => record.motion?.animatedProperties?.(currentTime));
+        () => record.motion?.animatedProperties?.(currentTime), !!record.hasuRig);
       for (const r of records) r.contact?.apply();
       // Native performers look at the other actor's animated Eye_Root, so
       // prepare every actor at this timestamp before resolving any gaze.
@@ -3391,6 +3412,7 @@
     return {
       snapshot(){ draw(); return renderer.domElement; },
       load, prepareStage, cancelStagePreparation, seek, playbackFrame, setPlaying, resize,
+      requestPlaybackResize() { viewportDirty = true; },
       flushSeekDraw() { if (seekDrawPending) draw(); },
       setCamera(mode) { useLive = mode !== "orbit"; controls.enabled = !(useLive && hasShot); draw(); },
       resetOrbit() {

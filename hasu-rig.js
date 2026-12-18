@@ -55,7 +55,9 @@
     3027104307,3027105103,3027105203,3029105205,3032103101,3032104101,
     3032104301,3032105201
   ]);
+  let clothSequence=0;
   function protectCloth(root,sim,costume){
+    let phase=clothSequence++ & 1;
     if(!sim)return sim;
     const hair=[],legs={},caps=[],panels=[];
     const sachi=costume.endsWith("900701");
@@ -79,7 +81,9 @@
     sim.reset=()=>{pending=0;initialized=false;reset()};
     sim.update=dt=>{
       pending+=dt;
-      // Only light mode decimates simulation. Keep the authored motion clock.
+      // Refresh immediately on seek/reset and when the last sample is old.
+      phase^=1;
+      if(initialized && phase && dt>0 && pending<.042 && window.mvDisplay?.stagger?.())return;
       if(initialized && dt>0 && pending<.032 && window.mvDisplay?.light())return;
       dt=pending;pending=0;
       for(const cap of caps){
@@ -158,7 +162,7 @@
     const id=String(url).match(/(\d{10})\.glb/);
     const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
     if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=34');
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=35');
       tagGltfOrigNames(g);
       // The studio uses Three r128, before BufferAttribute.getComponent.
       g.scene.traverse(n=>{
@@ -1099,6 +1103,46 @@
     });
   }
 
+  // Three r128 copies a temporary Matrix4 to the texture for each joint.
+  // These GLB skin transforms are affine, so write the palette directly.
+  function preparePalette(model) {
+    const seen=new Set();
+    model.traverse(mesh=>{
+      const skin=mesh.skeleton;
+      if(!mesh.isSkinnedMesh || !skin || seen.has(skin))return;
+      seen.add(skin);
+      const {bones,boneInverses}=skin;
+      if(!bones.every((b,i)=>b && boneInverses[i]?.elements[15]===1))return;
+      skin.update=function(){
+        const out=this.boneMatrices;
+        for(let i=0;i<bones.length;i++){
+          const a=bones[i].matrixWorld.elements, b=boneInverses[i].elements;
+          for(let k=0;k<16;k+=4){
+            const j=i*16+k,x=b[k],y=b[k+1],z=b[k+2],w=b[k+3];
+            out[j]=a[0]*x+a[4]*y+a[8]*z+a[12]*w;
+            out[j+1]=a[1]*x+a[5]*y+a[9]*z+a[13]*w;
+            out[j+2]=a[2]*x+a[6]*y+a[10]*z+a[14]*w;
+            out[j+3]=w;
+          }
+        }
+        if(this.boneTexture)this.boneTexture.needsUpdate=true;
+      };
+    });
+  }
+
+  // Pure bone branches have no draw calls. Three still updates their world
+  // matrices and skinning even when its render-list traversal stops here.
+  function hideTransformBranches(root) {
+    root.traverse(node=>{
+      if(!node.isBone || node.parent?.isBone)return;
+      let transformsOnly=true;
+      node.traverse(n=>{
+        if(!n.isBone && n.type!=="Object3D" && !n.isGroup)transformsOnly=false;
+      });
+      if(transformsOnly)node.visible=false;
+    });
+  }
+
   function create(T, sourceRoot, model, avatar, face, events, slot = 1) {
     const source = joints(sourceRoot, true), target = joints(model, false);
     const names = { ...Object.fromEntries(Object.entries(avatar.bones || {}).map(([humanoid, index]) =>
@@ -1106,6 +1150,7 @@
     const originals = [];
     sourceRoot.traverse((node) => { if (node.isMesh) originals.push(node); });
     shareSkins(model);
+    preparePalette(model);
     sourceRoot.add(model);
     sourceRoot.updateWorldMatrix(true, true);
     const rootQ = new T.Quaternion(), invRoot = new T.Quaternion();
@@ -1168,9 +1213,10 @@
     const solveLegs=lowerBody(T,model,byName,true,false,!!sim);
     const sampleFace = faceRig(model, face, events || [], slot);
     setLighting.addOutlines();
+    hideTransformBranches(sourceRoot);
 
     const feet=new Map(pairs.filter(pair=>pair.human.endsWith("Toes")).map(pair=>[pair.from,pair.to]));
-    return { setLighting, feet, update(time) {
+    return { setLighting, feet, model, pelvis:hips.to, update(time) {
       sourceRoot.updateWorldMatrix(true, false);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
       hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
@@ -1184,7 +1230,7 @@
       if(sim){
         const dt=time-previous;
         if(!Number.isFinite(dt)||dt<0||dt>.15)sim.reset();
-        model.updateWorldMatrix(true,true);
+        // The cloth solver refreshes the full tree after restoring spring bones.
         sim.update(dt>0&&dt<=.15?dt:0);
         previous=time;
       }

@@ -19,6 +19,11 @@ window.mvDisplay=(()=>{
   const level=()=>settings.quality==="auto"?Math.max(0,tier):choices.quality.indexOf(settings.quality)-1;
   const rate=()=>settings.rate==="auto"?60:Number(settings.rate);
   const light=()=>settings.physics==="light" || (settings.physics==="auto" && tier<=0);
+  let guestCount=0;
+  // A recovered render scale does not imply enough CPU time to simulate
+  // nine guest outfits together. Keep their update phases independent of DPR.
+  const spread=()=>mobile && active && settings.quality==="high" &&
+    (pressure>0 || (guestCount>=6 && rate()===60));
   function labels(){
     const n=names[language];
     for(const b of document.querySelectorAll(".display-button"))b.title=b.ariaLabel=n[0];
@@ -56,7 +61,10 @@ window.mvDisplay=(()=>{
   el("language").addEventListener("change",()=>queueMicrotask(labels));
   labels();badge.hidden=!settings.meter;
   return {
-    light,rate,
+    // Keep every strand/panel enabled. Under sustained load spread secondary
+    // motion over alternating frames, independently of facial and dance poses.
+    stagger:()=>spread() && !light(),
+    light,rate,busy:spread,
     ratio(height){
       const dpr=Math.min(2,devicePixelRatio||1);
       const i=level();
@@ -64,13 +72,14 @@ window.mvDisplay=(()=>{
       // missed frames, with a slower recovery to avoid repeated reallocations.
       if(mobile && settings.quality==="high" && pressure){
         const full=Math.min(Math.max(dpr,1.5),1440/Math.max(1,height));
-        return Math.min(full,Math.max(1,full*(1-.1*pressure)));
+        return Math.min(full,Math.max(1,full*(1-.09*pressure)));
       }
       if(mobile && settings.quality==="auto" && i===1)
         return Math.min(Math.max(1,dpr*.9),900/Math.max(1,height));
       return Math.min([.78*dpr,dpr,Math.max(dpr,mobile?1.5:1.35)][i], [540,900,1440][i]/Math.max(1,height));
     },
-    start(value){
+    start(value,guests=0){
+      guestCount=guests;
       active=value;last=performance.now();count=due=slow=fast=0;if(value)badge.textContent="– FPS";
     },
     accept(now){
@@ -87,7 +96,7 @@ window.mvDisplay=(()=>{
       const elapsed=now-last;
       if(elapsed<1000)return;
       const fps=count*1000/elapsed;
-      badge.textContent=Math.round(fps)+" FPS";
+      if(settings.meter)badge.textContent=Math.round(fps)+" FPS";
       count=0;last=now;
       const adaptive=mobile && settings.quality==="high";
       if(elapsed>2300 || (!adaptive && ![settings.quality,settings.physics,settings.rate].includes("auto")))return;
@@ -97,11 +106,17 @@ window.mvDisplay=(()=>{
       slow=fps<target*limit?slow+1:0;
       fast=fps>target*.95?fast+1:0;
       const floor=0;
-      if((slow>=3 && (tier>floor || adaptive && pressure<2))||(fast>=15 && (tier<2 || adaptive && pressure>0))){
-        const down=slow>=3;
+      if((slow>=2 && (tier>floor || adaptive && pressure<4))||(fast>=10 && (tier<2 || adaptive && pressure>0))){
+        const down=slow>=2;
         tier=Math.max(0,Math.min(2,tier+(down?-1:1)));
-        if(adaptive)pressure=Math.max(0,Math.min(2,pressure+(down?1:-1)));
-        queueMicrotask(apply);
+        if(adaptive)pressure=Math.max(0,Math.min(4,pressure+(down?1:-1)));
+        // Defer size changes until the next pose instead of rendering the
+        // current pose twice or resetting the presentation deadline.
+        slow=fast=0;
+        if(typeof scene!=="undefined" && scene?.requestPlaybackResize){
+          labels();
+          scene.requestPlaybackResize();
+        }else queueMicrotask(apply);
       }
     }
   };

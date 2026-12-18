@@ -163,7 +163,7 @@
     // simulated: Map(node id -> { position, quaternion }) of the swing-bone
     // local pose the transforms hold at ConstraintManagerUpdate (the caller's
     // physics simulatedPose()); animated(): properties the Animator owns now.
-    function apply(simulated, animated) {
+    function apply(simulated, animated, deferWorldUpdate) {
       var owned = null;
       function animatedNow() { if (!owned) owned = (animated && animated()) || {}; return owned; }
       function local(node) {
@@ -203,7 +203,10 @@
         if (target.matrixAutoUpdate === false) target.updateMatrix();
         evaluated++;
       });
-      if (results.length) { applied = true; root.updateMatrixWorld(true); }
+      if (results.length) {
+        applied = true;
+        if (!deferWorldUpdate) root.updateMatrixWorld(true);
+      }
     }
 
     function getState() {

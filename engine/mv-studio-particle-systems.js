@@ -1784,16 +1784,38 @@
     // leaving activation, culling and the playback clock unchanged. Keep
     // animated emitters lazy and bound the extra initial memory on mobile.
     let warmBudget = 12000;
+    // A long-lived loop may need hundreds of simulation steps on the
+    // first visible frame, even late in the song. Prepare just its CPU
+    // state. A large one-shot burst can use the same spare budget for
+    // a draw batch when the ordinary pool is exhausted.
+    const longLoops = [];
+    let largeBurst = null;
     for (const cue of cues) {
       if (cue.template.animation) continue;
       for (const item of cue.systems) {
         const main = item.system.main;
-        if (!item.drawn || main.maxParticles > warmBudget) continue;
+        if (!item.drawn) continue;
+        if (main.maxParticles > warmBudget) {
+          if (main.prewarm && main.looping && main.maxParticles >= 512 && maxCurve(main.lifetime) >= 8)
+            longLoops.push(item);
+          else if (!largeBurst && !main.looping && main.maxParticles >= 2048 && main.maxParticles <= 4096)
+            largeBurst = {item, cue};
+          continue;
+        }
         warmBudget -= main.maxParticles;
         // Include spark buffers, shader and textures in warmScene as well.
         if (simulationOf(item)) packetOf(item, cue);
       }
     }
+
+    let loopBudget = 4096;
+    for (const item of longLoops.sort((a,b) => b.system.main.maxParticles - a.system.main.maxParticles)) {
+      if (item.system.main.maxParticles > loopBudget) continue;
+      loopBudget -= item.system.main.maxParticles;
+      simulationOf(item);
+    }
+    if (largeBurst && largeBurst.item.system.main.maxParticles <= loopBudget && simulationOf(largeBurst.item))
+      packetOf(largeBurst.item, largeBurst.cue);
 
     function packetOf(entry, cue) {
       if (!entry.packet) {

@@ -1185,7 +1185,8 @@ function formatTime(seconds) {
 
 function updateTime() {
   $("timeline").value = playhead;
-  $("time").textContent = `${formatTime(playhead)} / ${formatTime(project?.duration || 0)}`;
+  const label = `${formatTime(playhead)} / ${formatTime(project?.duration || 0)}`;
+  if ($("time").textContent !== label) $("time").textContent = label;
 }
 
 // Use soundtrack time for the director. It can also drive a future note chart.
@@ -1260,7 +1261,7 @@ async function togglePlayback() {
     await audio.play();
     if (busy || selectedProject !== project) return;
     playing = true;
-    mvDisplay.start(true);
+    mvDisplay.start(true, project.performers?.filter(actor=>actor.hasu).length || 0);
     clock.start(playhead, performance.now());
     scene.setPlaying(true);
     syncControls();
@@ -1341,7 +1342,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=34");
+      const fes = await import("./engine/fes.js?v=35");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {

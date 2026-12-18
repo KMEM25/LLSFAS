@@ -6,6 +6,27 @@ const reader=resolve(process.argv[2]);
 const {build}=await import(pathToFileURL(resolve(reader,'node_modules/esbuild/lib/main.js')));
 import {readFileSync} from "node:fs";
 await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true,minify:true,format:"esm",outfile:"engine/fes.js",define:{"import.meta.env":"{}"},banner:{js:"// Fes x LIVE playback based on Hasu Web Reader (LiveStage and motion)."},plugins:[{name:"catalog",setup(b){
+ // Each garment uses only a subset of the shared skin. Include control
+ // particles as well as output vertices, even for a mesh with no active verts.
+ b.onLoad({filter:/cloth\.ts$/},({path})=>{
+   const source=readFileSync(path,"utf8").replaceAll("\r\n","\n");
+   const contents=source.replace(
+     "for (let b = 0; b < bones.length; b++) {\n      _mA.multiplyMatrices(bones[b].matrixWorld, invs[b]).multiply(mesh.bindMatrix);",
+     `if (!target.usedJoints) {
+        const used = new Set();
+        for (const offset of target.skinBone) used.add(offset / 16);
+        if (target === this.targets[0]) for (const c of this.controlBinds) {
+          used.add(c.j0); used.add(c.j1); used.add(c.j2); used.add(c.j3);
+        }
+        target.usedJoints = Uint32Array.from(used);
+      }
+      for (const b of target.usedJoints) {
+        _mA.multiplyMatrices(bones[b].matrixWorld, invs[b]).multiply(mesh.bindMatrix);`)
+     .replace("Math.min(due, MAX_STEPS_PER_FRAME)",
+       "Math.min(due, window.mvDisplay?.busy?.() ? 1 : MAX_STEPS_PER_FRAME)");
+   if(!contents.includes("target.usedJoints") || !contents.includes("mvDisplay?.busy")) throw Error("Check Reader cloth bindings");
+   return {loader:"ts",contents};
+ });
  b.onLoad({filter:/timelineEffects\.ts$/},({path})=>({loader:"ts",contents:
   'import {stageData,lightSprite} from "studio-lighting";\n'+readFileSync(path,"utf8")
    .replace('fetch(`${this.base}/${path}`)','stageData(`${this.base}/${path}`)')
