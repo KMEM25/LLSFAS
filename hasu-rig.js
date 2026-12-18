@@ -31,7 +31,19 @@
     return depth;
   }
 
-  function load(T, url) {
+  let clothPack;
+  async function clothData(name) {
+    try {
+      clothPack ??= fetch(dataUrl('/api/mv-studio/media/d353bf53e3dbee769b05beaa90cb2d63.bin'),{cache:'force-cache'}).then(async r=>{
+        if(!r.ok)throw Error('cloth '+r.status);
+        return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
+      }).catch(e=>{clothPack=null;throw e});
+      const text=(await clothPack)[name];
+      return text ? JSON.parse(text) : null;
+    } catch(e){console.warn('Using fallback cloth',e);return null}
+  }
+  const dynamics=new WeakMap();
+  async function load(T, url) {
     const loader = new T.GLTFLoader();
     loader.register((parser) => {
       const morphs = new Set((parser.json.meshes || []).flatMap((mesh) => mesh.primitives
@@ -49,7 +61,24 @@
       };
       return {name: "HasunosoraEmptyMorphTargets"};
     });
-    return loader.loadAsync(url);
+    const id=String(url).match(/(\d{10})\.glb/);
+    const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
+    if(data){
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=25');
+      tagGltfOrigNames(g);
+      // The studio uses Three r128, before BufferAttribute.getComponent.
+      g.scene.traverse(n=>{
+        for(const key of ['skinIndex','skinWeight']){
+          const a=n.geometry?.attributes[key];
+          if(a&&!a.getComponent)a.getComponent=function(i,c){
+            return this[['getX','getY','getZ','getW'][c]](i);
+          };
+        }
+      });
+      const sim=createCostumeCloth(g.scene,data);
+      if(sim)dynamics.set(g.scene,sim);
+    }
+    return g;
   }
 
   const vowels = ["lip_close", "lip_a", "lip_i", "lip_u", "lip_e", "lip_o"];
@@ -403,7 +432,7 @@
     return Number.isFinite(gap)?T.MathUtils.clamp(gap,.08,.64):.16;
   }
 
-  function lowerBody(T, model, pairs, followHem=false, concert=false) {
+  function lowerBody(T, model, pairs, followHem=false, concert=false, simulated=false) {
     const hip=pairs.get("Hips").to, V=()=>new T.Vector3();
     const legs=["Left","Right"].map(side=>["UpperLeg","LowerLeg","Foot","Toes"].map(k=>pairs.get(side+k)));
     if(legs.some(l=>!l[0]||!l[1]||!l[2])) return ()=>{};
@@ -479,6 +508,7 @@
     }
     model.traverse(mesh=>{
       if(!mesh.isSkinnedMesh)return;
+      if(simulated)return;
       const named=/skirt/i.test(mesh.name+" "+mesh.parent.name);
       const mask=mesh.skeleton.bones.map(b=>/skirt/i.test(b.name));
       if(!named&&!mask.some(Boolean))return;
@@ -553,7 +583,7 @@
       {a:V(),b:V(),node:d.foot.to,dir:V(),radius:.057}
     ]);
     return time=>{
-      sway(time);
+      if(!simulated)sway(time);
       if(toes[0].from!==toes[0].to){
       // Preserve the source jump, but do not transfer a buried toe to the guest rig.
       const sourceY=lowest("from"), targetY=lowest("to");
@@ -561,7 +591,7 @@
       hip.getWorldPosition(v);v.y+=lift;
       hip.position.copy(hip.parent.worldToLocal(v));
       }
-      if(!panels.length)return;
+      if(simulated || !panels.length)return;
       if(window.mvDisplay?.light() && time>=lastCloth && time-lastCloth<.032 && time!==lastCloth)return;
       lastCloth=time;
       hip.updateWorldMatrix(true,false);
@@ -991,7 +1021,9 @@
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     const fingers=fingerMotion(T,byName);
     const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
-    const solveLegs=lowerBody(T,model,byName,true);
+    const sim=dynamics.get(model);
+    let previous=NaN;
+    const solveLegs=lowerBody(T,model,byName,true,false,!!sim);
     const sampleFace = faceRig(model, face, events || [], slot);
     setLighting.addOutlines();
 
@@ -1007,9 +1039,16 @@
       hips.to.position.copy(localHip.applyMatrix4(inverseParent));
       rotatePose();
       solveLegs(time);
+      if(sim){
+        const dt=time-previous;
+        if(!Number.isFinite(dt)||dt<0||dt>.15)sim.reset();
+        model.updateWorldMatrix(true,true);
+        sim.update(dt>0&&dt<=.15?dt:0);
+        previous=time;
+      }
       sampleFace?.(time);
     } };
   }
 
-  window.HasunosoraRig = { create, load, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
+  window.HasunosoraRig = { create, load, clothData, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
 })();

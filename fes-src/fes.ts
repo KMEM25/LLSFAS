@@ -1,4 +1,5 @@
 import * as T from '@reader/node_modules/three/build/three.module.js';
+export {createCostumeCloth,tagGltfOrigNames} from '@reader/src/engine/cloth.ts';
 import {LiveStage} from '@reader/src/live/LiveStage.ts';
 import {ChunkStore} from '@reader/src/live/motion.ts';
 import {bridge,makeDirector,prepareHands} from './fbridge';
@@ -78,8 +79,8 @@ function nativePose(rig) {
  }
  const fitted=mesh?.isSkinnedMesh && !mesh.skeleton.bones.some(b=>/skirt/i.test(b.name)) &&
    ['Hips','LeftUpperLeg','RightUpperLeg','LeftLowerLeg','RightLowerLeg','LeftFoot','RightFoot'].every(k=>legs.has(k));
- const seated=fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
- const skirt=skirtPose(rig), release=rig.release, toes=[];
+ const seated=rig.cloth?null:fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
+ const skirt=rig.cloth?null:skirtPose(rig), release=rig.release, toes=[];
  const model=rig.model, local=new T.Vector3(), rest=new T.Vector3();
  model.traverse(n=>{if(n.isBone && /_[LR]ToeBase$/.test(n.name))toes.push(n)});
  let moved=false;
@@ -273,6 +274,7 @@ export function create(container,root,item) {
        window.HasunosoraRig.shareSkins(sub?.model || rig.model);
        prepareHands(rig,sub);
        if(!sub)rig.skirtPose=nativePose(rig);
+       else if(rig.cloth){rig.cloth.dispose();rig.cloth=null}
        if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls)}catch(e){rigError=e;throw e}}
      };
      stage.setCast(cast);
