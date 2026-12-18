@@ -11,6 +11,7 @@
 !/manifest.webmanifest
 !/config.js
 !/app.js
+!/extras.js
 !/hasu-rig.js
 !/ui-language.js
 !/style.css

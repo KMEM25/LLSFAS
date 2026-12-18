@@ -82,7 +82,11 @@ function addMemberOutlines(model){
   }
 }
 
-export function bridge(rig,model,controls){
+export function bridge(rig,model,controls,catalog){
+    const springs=window.MVStudioPhysics?.create(model,catalog);
+    let lastTime;
+    const release=rig.release;
+    rig.release=()=>{springs?.restorePose();release?.()};
     const sourceRoot=rig.model,source=new Map(),target=new Map(),morphs=new Map();
     attachDetachedFace(model);
     // Read the animated forward-pass uniforms of the original performer at draw time.
@@ -259,6 +263,13 @@ export function bridge(rig,model,controls){
       hips.to.position.copy(localHip.applyMatrix4(inverseParent));
       rotatePose(time);
       solveLegs(time);
+      if(springs){
+        const dt=time-lastTime;
+        if(!Number.isFinite(dt)||dt<0||dt>.15)springs.reset("seek");
+        model.updateWorldMatrix(true,true);
+        springs.apply(time,dt>=0 && dt<=.15 ? Math.min(dt,1/30) : 1/60,{});
+        lastTime=time;
+      }
       for(let i=0;i<6;i++)for(const [weights,j] of channels[i])if(weights)weights[j]=mouth[i];
       for(const list of lids)for(const [weights,j] of list)if(weights)weights[j]=0;
       const w=T.MathUtils.clamp(expr.w,0,1);

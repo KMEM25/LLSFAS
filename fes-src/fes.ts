@@ -281,7 +281,7 @@ export function create(container,root,item) {
        const cid=index.members[j].characterId;
        if(!slot.glb){if(slot.costume===item.default[j].costume)return;cast.set(cid,{costume:'3d_costume_'+(slot.costume-3000000000)});return}
        const gltf=await stage.loader.loadAsync(slot.glb);
-       substitutes.set(cid,{model:gltf.scene,controls:slot.controls});
+       substitutes.set(cid,{model:gltf.scene,physics:slot.physics,controls:slot.controls});
      }));
      if(run!==serial)return;
      let rigError;
@@ -300,7 +300,7 @@ export function create(container,root,item) {
        prepareHands(rig,sub);
        if(!sub)rig.skirtPose=nativePose(rig);
        else if(rig.cloth){rig.cloth.dispose();rig.cloth=null}
-       if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls)}catch(e){rigError=e;throw e}}
+       if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls,sub.physics)}catch(e){rigError=e;throw e}}
      };
      stage.setCast(cast);
      const timeline=index.timelines[0].timeline;

@@ -396,7 +396,7 @@ async function loadPerformance(id, lineup, signal, report) {
       const suffix=slot.board===false && costumes.get(slot.costume).boardOff ? "-off" : "";
       const model=await api("/api/actor/"+slot.costume+suffix+".json",{signal});
       if(model.memberId!==slot.member)throw Error("Invalid member");
-      return {...slot,glb:model.glb,controls:model.rig.expressionCatalog?.controls};
+      return {...slot,glb:model.glb,physics:model.rig.physics,controls:model.rig.expressionCatalog?.controls};
     }));
     return {item,performers,duration:item.duration,soundtrack:{url:fesAudio(item),offset:0}};
   }
@@ -1171,7 +1171,7 @@ function syncControls() {
     const index = Number(button.id.split("-").at(-1)) - 1;
     button.disabled = busy || button.classList.contains("board-toggle") && !canRemoveRinaBoard(costumes.get(draft[index]?.costume));
   }
-  for (const id of ["play", "timeline", "camera", "camera-reset", "fullscreen"]) $(id).disabled = busy || !project;
+  for (const id of ["mv-download", "play", "timeline", "camera", "camera-reset", "fullscreen"]) $(id).disabled = busy || !project;
   $("camera-reset").hidden = !orbit;
   $("camera").textContent = tr(orbit ? "자유 시점" : "게임 시점");
   $("play").classList.toggle("is-playing", playing);
@@ -1201,6 +1201,7 @@ function cancelEnding(){
 
 function finishPlayback(){
   if(!playing || !project || currentStep!=="watch" || ending)return;
+  window.mvExport?.finish();
   stop();
   playhead=project.duration;
   updateTime();
@@ -1227,6 +1228,7 @@ function seek(value) {
 }
 
 function stop() {
+  window.mvExport?.cancel();
   playing = false;
   mvDisplay.start(false);
   audio.pause();
@@ -1341,7 +1343,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=28");
+      const fes = await import("./engine/fes.js?v=29");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {
