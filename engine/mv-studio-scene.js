@@ -3389,6 +3389,7 @@
     controls.addEventListener("change", notifyFreeView);
     resize();
     return {
+      snapshot(){ draw(); return renderer.domElement; },
       load, prepareStage, cancelStagePreparation, seek, playbackFrame, setPlaying, resize,
       flushSeekDraw() { if (seekDrawPending) draw(); },
       setCamera(mode) { useLive = mode !== "orbit"; controls.enabled = !(useLive && hasShot); draw(); },

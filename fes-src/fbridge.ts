@@ -339,6 +339,27 @@ export function prepareHands(rig,sub){
       entries.push({n,pose,original:n.quaternion.clone()});
     }
   }
+  // Include prop overrides in the final pose. Only damp the transition
+  // into or out of the grip, leaving the authored finger tracks intact.
+  if(sub){
+    let previousTime=NaN,wasClosed=false,remaining=0;
+    for(const e of entries)e.last=e.original.clone();
+    rig.finishGrip=time=>{
+      const dt=time-previousTime;
+      if(!(dt>=0&&dt<.25))remaining=0;
+      else if(wasClosed!==closed)remaining=.14;
+      for(const e of entries){
+        const q=e.n.quaternion;
+        if(remaining>0){
+          const angle=e.last.angleTo(q);
+          if(angle>1e-5)q.slerp(e.last,1-Math.min(1,dt/remaining,.39/angle));
+        }
+        e.last.copy(q);
+      }
+      remaining=Math.max(0,remaining-(dt>0?dt:0));
+      previousTime=time;wasClosed=closed;
+    };
+  }
   let closed=false;
   rig.release=()=>{
     if(closed)for(const e of entries)e.n.quaternion.copy(e.original);

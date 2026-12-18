@@ -21,6 +21,7 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  .replace("${dir}/${costume}.glb","${new URL('/api/hasu/model/',this.assetBase)}${Number(costume.slice(11))+3000000000}.glb")
  .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig);')
  .replace('bone.matrixWorld.decompose(_pos, _quat, _scale);','$&rig.sifas?.place(boneName,_pos);')
+ .replace('this.placeItems(m, rig, t, shown);','$&rig.finishGrip?.(t);')
  .replace('const holder = this.itemHolder(m.cid, entry.item);','if(record?.label==="LiveMic" && boneName==="LeftHand")rig.grip?.();$&')
  // A substituted actor has its own face and secondary motion. Keep the
  // donor body pose for the camera and props, but skip invisible facial morphs.

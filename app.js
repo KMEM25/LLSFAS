@@ -1171,7 +1171,7 @@ function syncControls() {
     const index = Number(button.id.split("-").at(-1)) - 1;
     button.disabled = busy || button.classList.contains("board-toggle") && !canRemoveRinaBoard(costumes.get(draft[index]?.costume));
   }
-  for (const id of ["mv-download", "play", "timeline", "camera", "camera-reset", "fullscreen"]) $(id).disabled = busy || !project;
+  for (const id of ["mv-snapshot", "play", "timeline", "camera", "camera-reset", "fullscreen"]) $(id).disabled = busy || !project;
   $("camera-reset").hidden = !orbit;
   $("camera").textContent = tr(orbit ? "자유 시점" : "게임 시점");
   $("play").classList.toggle("is-playing", playing);
@@ -1201,7 +1201,6 @@ function cancelEnding(){
 
 function finishPlayback(){
   if(!playing || !project || currentStep!=="watch" || ending)return;
-  window.mvExport?.finish();
   stop();
   playhead=project.duration;
   updateTime();
@@ -1228,7 +1227,6 @@ function seek(value) {
 }
 
 function stop() {
-  window.mvExport?.cancel();
   playing = false;
   mvDisplay.start(false);
   audio.pause();
@@ -1343,7 +1341,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=29");
+      const fes = await import("./engine/fes.js?v=30");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {

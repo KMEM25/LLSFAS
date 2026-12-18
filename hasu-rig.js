@@ -113,7 +113,7 @@
     const id=String(url).match(/(\d{10})\.glb/);
     const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
     if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=29');
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=30');
       tagGltfOrigNames(g);
       // The studio uses Three r128, before BufferAttribute.getComponent.
       g.scene.traverse(n=>{
@@ -930,7 +930,10 @@
         const to=dst.get(key);
         if(!to)continue;
         const basis=rot(to).invert().multiply(align).multiply(rot(from));
-        tracks.push({from,to,pre:to.quaternion.clone().multiply(basis).multiply(from.quaternion.clone().invert()),post:basis.invert()});
+        // Keep retargeted finger joints within their local flexion range.
+        const rest=to.quaternion.clone();
+        const maxAngle=key.startsWith("Thumb")?1.42:[0,1.66,1.95,1.48][+key.slice(-1)];
+        tracks.push({from,to,rest,maxAngle,pre:to.quaternion.clone().multiply(basis).multiply(from.quaternion.clone().invert()),post:basis.invert()});
       }
     }
     // Filter only the retargeted Fes fingers, in joint-local coordinates.
@@ -940,13 +943,15 @@
     if(stabilize)for(const t of tracks)t.prev=t.to.quaternion.clone();
     const apply=time=>{
       const dt=time-last;
-      const smooth=stabilize && dt>=0 && dt<.12;
+      const smooth=stabilize && dt>=0 && dt<.25;
       const blend=smooth ? 1-Math.exp(-dt/.025) : 1;
-      const limit=dt*4*Math.PI;
+      const limit=Math.min(.39,dt*3.5*Math.PI);
       for(const t of tracks){
         target.copy(t.pre).multiply(t.from.quaternion).multiply(t.post).normalize();
         if(stabilize){
           if(!Number.isFinite(target.w+target.x+target.y+target.z))target.copy(t.prev);
+          const bend=t.rest.angleTo(target);
+          if(bend>t.maxAngle)target.slerp(t.rest,1-t.maxAngle/bend);
           if(smooth){
             const angle=t.prev.angleTo(target);
             if(angle>1e-6)t.prev.slerp(target,Math.min(blend,limit/angle));

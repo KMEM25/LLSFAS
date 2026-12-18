@@ -234,6 +234,7 @@ export function create(container,root,item) {
  }
  return {
    dispose,resize,setVisible(v){visible=v;if(v)resize();idle()},
+   snapshot(){stage.render();return stage.renderer.domElement},
    setPlaying(v){playing=v;if(stage){stage.playback.playing=v;stage.invalidate();}idle()},seek(t){time=t;draw()},playbackFrame(t){time=t;draw()},
    setCamera(mode){stage?.setOnAir(mode!=='orbit');idle()},resetOrbit(){stage?.setCamera('front');idle()},
    freeView:{state:()=>({distance:stage.controls.getDistance()}),setDistance(d){
