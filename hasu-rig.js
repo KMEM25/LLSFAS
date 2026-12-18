@@ -244,7 +244,14 @@
             const rows=compile(clip);
             if(rows.length || (!i && !Object.keys(clip).length))return rows;
           }
-          return compile(direct[i]);
+          // Older heads (Sachi) only have A and Squash. Match the
+          // exported vowel poses when the expression JSON is unavailable.
+          const fallback=compile(direct[i]);
+          if(i && !fallback.length && targets.has("Face_.Mouth_Squash")){
+            return compile({"Face_.Mouth_A":[0,100,43,45,68,79][i],
+              "Face_.Mouth_Squash":label==="lip_u" || label==="lip_o" ? 30 : 0});
+          }
+          return fallback;
         }),
         // Stylized closed lids in an open preset conflict with SIFAS eye cues.
         open:compile(Object.fromEntries(Object.entries(face?.open || {}).filter(
