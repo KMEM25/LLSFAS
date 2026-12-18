@@ -20,9 +20,9 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  .replace("${this.assetBase}/face/${costume}_face.json","${new URL('/api/hasu/face/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")
  .replace("${dir}/${costume}.glb","${new URL('/api/hasu/model/',this.assetBase)}${Number(costume.slice(11))+3000000000}.glb")
  .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig);')
- .replace('bone.matrixWorld.decompose(_pos, _quat, _scale);','$&rig.sifas?.place(boneName,_pos);')
+ .replace('bone.matrixWorld.decompose(_pos, _quat, _scale);','$&rig.sifas?.place(boneName,_pos,_quat,record?.label,holder.children[0]?.children[0]);')
  .replace('this.placeItems(m, rig, t, shown);','$&rig.finishGrip?.(t);')
- .replace('const holder = this.itemHolder(m.cid, entry.item);','if(record?.label==="LiveMic" && boneName==="LeftHand")rig.grip?.();$&')
+ .replace('const holder = this.itemHolder(m.cid, entry.item);','if(record?.label==="LiveMic" && boneName==="LeftHand"){rig.grip?.();rig.finishGrip?.(t);}$&')
  // A substituted actor has its own face and secondary motion. Keep the
  // donor body pose for the camera and props, but skip invisible facial morphs.
  .replace('if (rig.face && this.facesFor(m))', 'if (!rig.sifas && rig.face && this.facesFor(m))')

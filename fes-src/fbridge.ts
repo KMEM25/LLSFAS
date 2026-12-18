@@ -295,7 +295,21 @@ export function bridge(rig,model,controls,catalog){
       const from=middle(hand.from),to=middle(hand.to);
       if(from&&to)palms.set(side+"Hand",{from,to});
     }
-    update.place=(name,pos)=>{
+    // LiveMic includes the donor wrist offset inside the GLB. Center its
+    // shaft in the curled hand and keep the head on the authored side.
+    const knuckle=target.get("LeftHandMiddle1"),tip=target.get("LeftHandMiddle3");
+    const index=target.get("LeftHandIndex1"),pinky=target.get("LeftHandPinky1");
+    const axis=new T.Vector3(),across=new T.Vector3(),correction=new T.Quaternion();
+    update.place=(name,pos,rotation,label,prop)=>{
+      if(label==="LiveMic" && name==="LeftHand" && prop && knuckle && tip && index && pinky){
+        axis.set(0,1,0).applyQuaternion(prop.quaternion).applyQuaternion(rotation);
+        across.copy(index.getWorldPosition(a)).sub(pinky.getWorldPosition(b)).normalize();
+        if(across.dot(axis)<0)across.negate();
+        rotation.premultiply(correction.setFromUnitVectors(axis,across));
+        pos.copy(knuckle.getWorldPosition(a)).lerp(tip.getWorldPosition(b),.5);
+        pos.sub(a.copy(prop.position).applyQuaternion(rotation));
+        return;
+      }
       const pair=byName.get(name);
       if(!pair)return;
       const finger=palms.get(name);
@@ -345,6 +359,7 @@ export function prepareHands(rig,sub){
     let previousTime=NaN,wasClosed=false,remaining=0;
     for(const e of entries)e.last=e.original.clone();
     rig.finishGrip=time=>{
+      if(time===previousTime && closed===wasClosed)return;
       const dt=time-previousTime;
       if(!(dt>=0&&dt<.25))remaining=0;
       else if(wasClosed!==closed)remaining=.14;
