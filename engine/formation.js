@@ -132,9 +132,18 @@
   };
   $("sets").onclick = () => {
     open("sets");
+    // Regional releases sometimes translate a single set differently.
+    const aliases = new Map([
+      ["taking step one","step! zero to one"],
+      ["excited animal","exciting animal"],
+      ["present for you!","present for you"],
+      ["winter uniform","winter uniform (indoor shoes)"],
+      ["summer uniform","summer uniform (indoor shoes)"]
+    ]);
     const sets = new Map();
     for (const c of costumes.values()) {
-      const key = (c.source || "native")+"|"+(c.names?.en || c.name).trim().toLowerCase();
+      const name=(c.names?.en || c.name).normalize("NFKC").trim().toLowerCase();
+      const key = (c.source || "native")+"|"+(aliases.get(name) || name);
       if (!sets.has(key)) sets.set(key,new Map());
       sets.get(key).set(c.member,c);
     }

@@ -31,14 +31,16 @@
     return depth;
   }
 
-  let clothPack;
+  const clothPacks=new Map();
   async function clothData(name) {
     try {
-      clothPack ??= fetch(dataUrl('/api/mv-studio/media/d353bf53e3dbee769b05beaa90cb2d63.bin'),{cache:'force-cache'}).then(async r=>{
+      const hash=/^3d_costume_\d{4}(9007|9012|9013)01$/.test(name)
+        ? "cfc1d9a09f9f564eb346d405fecbc7b1" : "d353bf53e3dbee769b05beaa90cb2d63";
+      if(!clothPacks.has(hash))clothPacks.set(hash,fetch(dataUrl('/api/mv-studio/media/'+hash+'.bin'),{cache:'force-cache'}).then(async r=>{
         if(!r.ok)throw Error('cloth '+r.status);
         return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
-      }).catch(e=>{clothPack=null;throw e});
-      const text=(await clothPack)[name];
+      }).catch(e=>{clothPacks.delete(hash);throw e}));
+      const text=(await clothPacks.get(hash))[name];
       return text ? JSON.parse(text) : null;
     } catch(e){console.warn('Using fallback cloth',e);return null}
   }
@@ -55,8 +57,11 @@
   ]);
   function protectCloth(root,sim,costume){
     if(!sim)return sim;
-    const hair=[],legs={},caps=[];
+    const hair=[],legs={},caps=[],panels=[];
+    const sachi=costume.endsWith("900701");
     root.traverse(n=>{
+      if(sachi && n.isBone && /^Sac.*_SP_.*Skirt.*_0[1-9]$/.test(n.name))
+        panels.push([n,n.quaternion.clone(),n.name.endsWith("_01")]);
       if(n.isBone && /hair|ribbon/i.test(n.name))hair.push([n,n.quaternion.clone()]);
       const m=n.name.match(/_([LR](?:UpLeg|Leg|Foot))$/);
       if(m)legs[m[1]]=n;
@@ -67,6 +72,8 @@
       const a=hip.position.clone(),b=a.clone(),c=a.clone();
       caps.push({a,b,rA:.063,rB:.059,start:hip,end:knee},{a:b,b:c,rA:.059,rB:.038,start:knee,end:foot});
     }
+    const hip=legs.LUpLeg, knee=legs.LLeg;
+    const point=hip?.position.clone(),base=point?.clone();
     const update=sim.update.bind(sim),reset=sim.reset.bind(sim);
     let initialized=false,pending=0;
     sim.reset=()=>{pending=0;initialized=false;reset()};
@@ -80,6 +87,22 @@
         cap.end.getWorldPosition(cap.b);
       }
       update(dt,caps);
+      // Sachi has legacy spring panels. Allow extra travel only as the
+      // thigh swings away from vertical, especially on the first joint.
+      if(panels.length && hip && knee){
+        let swing=0;
+        for(const side of ["L","R"]){
+          legs[side+"UpLeg"].getWorldPosition(base);
+          legs[side+"Leg"].getWorldPosition(point).sub(base).normalize();
+          swing=Math.max(swing,Math.acos(Math.max(-1,Math.min(1,-point.y))));
+        }
+        const allowance=Math.max(0,swing-.19);
+        for(const [node,rest,first] of panels){
+          const limit=first ? .17+allowance : .09+.32*allowance;
+          const angle=rest.angleTo(node.quaternion);
+          if(angle>limit)node.quaternion.slerp(rest,1-limit/angle);
+        }
+      }
       const minDot=Math.cos(Math.min(Math.PI,dt*24)*.5);
       for(const [node,q] of hair){
         if(initialized && dt>0 && dt<.1 && Math.abs(q.dot(node.quaternion))<minDot){
