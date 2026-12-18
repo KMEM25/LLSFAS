@@ -7,6 +7,7 @@ const {build}=await import(pathToFileURL(resolve(reader,'node_modules/esbuild/li
 import {readFileSync} from "node:fs";
 await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true,minify:true,format:"esm",outfile:"engine/fes.js",define:{"import.meta.env":"{}"},banner:{js:"// Fes x LIVE playback based on Hasu Web Reader (LiveStage and motion)."},plugins:[{name:"catalog",setup(b){
  b.onLoad({filter:/LiveStage\.ts$/},({path})=>({loader:"ts",contents:readFileSync(path,"utf8").replaceAll("\r\n","\n")
+ .replace('createCostumeCloth(model, outfitCloth)', 'window.HasunosoraRig.protectCloth(model,createCostumeCloth(model,outfitCloth),outfitCloth.costume)')
  .replace('fetchCostumeClothJson(`${this.assetBase}/cloth/${costume}_cloth.json`)','window.HasunosoraRig.clothData(costume)')
  .replace("${this.costumeBase}/${costume}/${costume}_avatar.json","${new URL('/api/hasu/avatar/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")
  .replace("${this.assetBase}/face/${costume}_face.json","${new URL('/api/hasu/face/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")

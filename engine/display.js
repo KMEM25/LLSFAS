@@ -3,7 +3,7 @@ window.mvDisplay=(()=>{
   const el=id=>document.getElementById(id), dialog=el("display-dialog"), badge=el("fps-meter");
   const mobile=matchMedia("(pointer: coarse)").matches;
   const small=mobile && (navigator.deviceMemory<=4 || navigator.hardwareConcurrency<=4);
-  const settings={quality:"auto",physics:"auto",rate:"auto",meter:false};
+  const settings={quality:"high",physics:"auto",rate:"auto",meter:false};
   const choices={quality:["auto","low","medium","high"],physics:["auto","light","full"],rate:["auto","60","90","120"]};
   try{
     const saved=JSON.parse(localStorage.getItem("mv-display-v1"));

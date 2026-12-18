@@ -42,6 +42,55 @@
       return text ? JSON.parse(text) : null;
     } catch(e){console.warn('Using fallback cloth',e);return null}
   }
+  // Extra leg contacts only on garments that improved without a regression
+  // in the three choreography samples. Other costumes keep Reader colliders.
+  const extraContact=new Set([
+    1001103101,1001104101,1001104301,1001105201,1002103301,1002104201,
+    1002105201,1006103101,2008104305,3001102201,3001103101,3001104101,
+    3001104201,3001105101,3019102102,3019102201,3019104101,3021102203,
+    3021103107,3025102111,3025102207,3025102310,3025103203,3025104105,
+    3025104205,3025104306,3026103301,3026104301,3026105101,3027103309,
+    3027104307,3027105103,3027105203,3029105205,3032103101,3032104101,
+    3032104301,3032105201
+  ]);
+  function protectCloth(root,sim,costume){
+    if(!sim)return sim;
+    const hair=[],legs={},caps=[];
+    root.traverse(n=>{
+      if(n.isBone && /hair|ribbon/i.test(n.name))hair.push([n,n.quaternion.clone()]);
+      const m=n.name.match(/_([LR](?:UpLeg|Leg|Foot))$/);
+      if(m)legs[m[1]]=n;
+    });
+    if(extraContact.has(Number(costume.slice(11))))for(const side of ['L','R']){
+      const hip=legs[side+'UpLeg'],knee=legs[side+'Leg'],foot=legs[side+'Foot'];
+      if(!hip||!knee||!foot)continue;
+      const a=hip.position.clone(),b=a.clone(),c=a.clone();
+      caps.push({a,b,rA:.063,rB:.059,start:hip,end:knee},{a:b,b:c,rA:.059,rB:.038,start:knee,end:foot});
+    }
+    const update=sim.update.bind(sim),reset=sim.reset.bind(sim);
+    let initialized=false,pending=0;
+    sim.reset=()=>{pending=0;initialized=false;reset()};
+    sim.update=dt=>{
+      pending+=dt;
+      // Only light mode decimates simulation. Keep the authored motion clock.
+      if(initialized && dt>0 && pending<.032 && window.mvDisplay?.light())return;
+      dt=pending;pending=0;
+      for(const cap of caps){
+        cap.start.getWorldPosition(cap.a);
+        cap.end.getWorldPosition(cap.b);
+      }
+      update(dt,caps);
+      const minDot=Math.cos(Math.min(Math.PI,dt*24)*.5);
+      for(const [node,q] of hair){
+        if(initialized && dt>0 && dt<.1 && Math.abs(q.dot(node.quaternion))<minDot){
+          q.rotateTowards(node.quaternion,dt*24);
+          node.quaternion.copy(q);
+        }else q.copy(node.quaternion);
+      }
+      initialized=true;
+    };
+    return sim;
+  }
   const dynamics=new WeakMap();
   async function load(T, url) {
     const loader = new T.GLTFLoader();
@@ -64,7 +113,7 @@
     const id=String(url).match(/(\d{10})\.glb/);
     const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
     if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=25');
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=26');
       tagGltfOrigNames(g);
       // The studio uses Three r128, before BufferAttribute.getComponent.
       g.scene.traverse(n=>{
@@ -75,7 +124,7 @@
           };
         }
       });
-      const sim=createCostumeCloth(g.scene,data);
+      const sim=protectCloth(g.scene,createCostumeCloth(g.scene,data),data.costume);
       if(sim)dynamics.set(g.scene,sim);
     }
     return g;
@@ -1050,5 +1099,5 @@
     } };
   }
 
-  window.HasunosoraRig = { create, load, clothData, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
+  window.HasunosoraRig = { create, load, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
 })();
