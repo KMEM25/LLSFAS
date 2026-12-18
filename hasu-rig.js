@@ -258,9 +258,17 @@
       source.map.needsUpdate=true;
       const params={uniforms,skinning:!!node.isSkinnedMesh,morphTargets:!!node.morphTargetInfluences,
         stencilWrite:true,stencilRef:1,stencilFunc:T.AlwaysStencilFunc,stencilZPass:T.ReplaceStencilOp};
-      const fragmentShader="uniform float uMask;\n"+as.fragmentShader
+      let fragmentShader="uniform float uMask;\n"+as.fragmentShader
         .replace("texture2D(uRimlightTex, vSifasUv).r","uMask")
         .replace("rgb += rim * uRimlightColor.rgb;", "rgb += min(rim, .28) * uRimlightColor.rgb;");
+      // The white stage wash in Bokutachi wa Hitotsu no Hikari
+      // pushes pale Fes skin into bloom. Roll off only bright skin before post.
+      if (skin && typeof song !== "undefined" && song?.id === 10089) {
+        fragmentShader=fragmentShader.replace("gl_FragColor =", `
+          float wash = smoothstep(.62, 1.02, dot(rgb, vec3(.299,.587,.114)));
+          rgb *= mix(vec3(1.), vec3(.94,.87,.83), wash);
+          gl_FragColor =`);
+      }
       const main=new T.ShaderMaterial({...params,name:source.name,side:source.side,
         transparent:source.transparent,depthWrite:source.depthWrite,stencilWrite:!source.transparent,
         defines:{SIFAS_RIMLIGHT:1},vertexShader:as.vertexShader,fragmentShader});
