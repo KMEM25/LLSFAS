@@ -158,7 +158,7 @@
     const id=String(url).match(/(\d{10})\.glb/);
     const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
     if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=33');
+      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=34');
       tagGltfOrigNames(g);
       // The studio uses Three r128, before BufferAttribute.getComponent.
       g.scene.traverse(n=>{
@@ -535,6 +535,9 @@
 
   function lowerBody(T, model, pairs, followHem=false, concert=false, simulated=false) {
     const hip=pairs.get("Hips").to, V=()=>new T.Vector3();
+    // Legacy Sachi outfits use UTJ chains with incomplete thigh colliders.
+    // Keep their hair springs but solve the skirt in pelvis space on both stages.
+    const legacy=/^Sac(?:DeA|SuA|DcA|DeB)_Hips$/.test(hip.name);
     const legs=["Left","Right"].map(side=>["UpperLeg","LowerLeg","Foot","Toes"].map(k=>pairs.get(side+k)));
     if(legs.some(l=>!l[0]||!l[1]||!l[2])) return ()=>{};
     const inverse=new T.Matrix4().copy(hip.matrixWorld).invert();
@@ -609,26 +612,32 @@
     }
     model.traverse(mesh=>{
       if(!mesh.isSkinnedMesh)return;
-      if(simulated)return;
+      if(simulated && !legacy)return;
       const named=/skirt/i.test(mesh.name+" "+mesh.parent.name);
       const mask=mesh.skeleton.bones.map(b=>/skirt/i.test(b.name));
       if(!named&&!mask.some(Boolean))return;
       const {position,skinIndex,skinWeight}=mesh.geometry.attributes;
       const legMask=mesh.skeleton.bones.map(b=>legs.some(([upper])=>upper.to===b));
       const hipIndex=mesh.skeleton.bones.indexOf(hip);
+      if(legacy && hipIndex<0)return;
       const linked=followHem && named && !mask.some(Boolean) && legMask.some(Boolean) && hipIndex>=0;
       // Drive skirt-only meshes in pelvis space. Thigh skinning would
       // apply the leg rotation a second time after the contact solve.
-      if(followHem && named && hipIndex>=0){
+      if(followHem && (named || legacy) && hipIndex>=0){
         const si=skinIndex.clone(), sw=skinWeight.clone();
         for(let i=0;i<position.count;i++){
+          // The school coat shares a mesh with the sleeves and torso.
+          if(!named && ![0,1,2,3].some(j=>mask[skinIndex.array[4*i+j]] && skinWeight.array[4*i+j]>0))continue;
           si.setXYZW(i,hipIndex,0,0,0);
           sw.setXYZW(i,1,0,0,0);
         }
         mesh.geometry.setAttribute("skinIndex",si);
         mesh.geometry.setAttribute("skinWeight",sw);
       }
-      const bind=inverse.clone().multiply(mesh.matrixWorld), back=bind.clone().invert();
+      // The coat's authored inverse bind differs from the loaded rest pose.
+      const bind=legacy ? mesh.skeleton.boneInverses[hipIndex].clone().multiply(mesh.bindMatrix)
+        : inverse.clone().multiply(mesh.matrixWorld);
+      const back=bind.clone().invert();
       // UV seams split identical physical vertices. Solve them once and
       // scatter the result without merging UVs, normals or joint weights.
       const verts=[], unique=new Map(), seams=[];
@@ -638,7 +647,7 @@
         if(w<.001)continue;
         const p=V().fromBufferAttribute(position,i).applyMatrix4(bind);
         const radial=p.clone().sub(center),depth=radial.dot(down);
-        if(depth<=-.045)continue;
+        if(depth<=(legacy ? -.095 : -.045))continue;
         const key=p.x+","+p.y+","+p.z+","+w;
         if(unique.has(key)){seams.push(unique.get(key),i);continue}
         unique.set(key,i);
@@ -672,6 +681,31 @@
       panels.push({attr,verts,back,fitted,linked,seams:new Uint32Array(seams)});
     });
     const v=V(),delta=V(),offset=V(),tmp=V();
+    // The final drape and knee rotations can reintroduce contact. Push
+    // overlapping vertices out along the local surface of the moving leg.
+    function clearLegs(radial){
+      for(let pass=0;pass<5;pass++){
+        let moved=false;
+        for(const cap of capsules){
+          if(v.x<cap.x0||v.x>cap.x1||v.y<cap.y0||v.y>cap.y1||v.z<cap.z0||v.z>cap.z1)continue;
+          tmp.subVectors(v,cap.a);
+          tmp.addScaledVector(cap.dir,-T.MathUtils.clamp(tmp.dot(cap.dir)*cap.inv,0,1));
+          const d2=tmp.lengthSq();
+          if(d2>=cap.radius*cap.radius)continue;
+          // At a folded knee the closest direction can point between
+          // thigh and shin. Bias deeply embedded points toward the pleat.
+          const r=Math.sqrt(d2),normal=tmp.dot(radial);
+          const outward=pass>0 ? Math.min(.035,2*(cap.radius-r)) :
+            Math.min(cap.radius-r,Math.max(0,.04-normal));
+          tmp.addScaledVector(radial,outward);
+          v.addScaledVector(radial,outward);
+          if(tmp.lengthSq()<1e-10)tmp.copy(radial).multiplyScalar(.00001);
+          v.addScaledVector(tmp,Math.max(0,cap.radius/tmp.length()-1));
+          moved=true;
+        }
+        if(!moved)break;
+      }
+    }
     const toes=legs.map(l=>l[3]||l[2]);
     const lowest=key=>Math.min(toes[0][key].getWorldPosition(tmp).y,toes[1][key].getWorldPosition(tmp).y);
     // Skip cloth uploads on held poses. Compare to the last solved pose,
@@ -692,8 +726,8 @@
       hip.getWorldPosition(v);v.y+=lift;
       hip.position.copy(hip.parent.worldToLocal(v));
       }
-      if(simulated || !panels.length)return;
-      if(window.mvDisplay?.light() && time>=lastCloth && time-lastCloth<.032 && time!==lastCloth)return;
+      if(!panels.length)return;
+      if(!legacy && window.mvDisplay?.light() && time>=lastCloth && time-lastCloth<.032 && time!==lastCloth)return;
       lastCloth=time;
       hip.updateWorldMatrix(true,false);
       inverse.copy(hip.matrixWorld).invert();
@@ -807,6 +841,7 @@
                 .addScaledVector(down,(depth+.04)*(cs-1)-z*sn);
               v.lerp(tmp,tilt*(1-T.MathUtils.smoothstep(facing,-.4,.32)));
             }
+            if(legacy)clearLegs(radial);
             v.applyMatrix4(back);
             attr.setXYZ(i,v.x,v.y,v.z);
             continue;
@@ -941,6 +976,7 @@
             v.lerp(tmp,T.MathUtils.smoothstep(depth,-.03,.055)*T.MathUtils.smoothstep(bend,.5,1.1)*
               T.MathUtils.smoothstep(facing,-.62,.03));
           }
+          if(legacy)clearLegs(radial);
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
         }

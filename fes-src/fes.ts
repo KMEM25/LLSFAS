@@ -79,8 +79,9 @@ function nativePose(rig) {
  }
  const fitted=mesh?.isSkinnedMesh && !mesh.skeleton.bones.some(b=>/skirt/i.test(b.name)) &&
    ['Hips','LeftUpperLeg','RightUpperLeg','LeftLowerLeg','RightLowerLeg','LeftFoot','RightFoot'].every(k=>legs.has(k));
- const seated=rig.cloth?null:fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
- const skirt=rig.cloth?null:skirtPose(rig), release=rig.release, toes=[];
+ const legacy=/^Sac(?:DeA|SuA|DcA|DeB)_Hips$/.test(legs.get('Hips')?.to.name);
+ const seated=legacy?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true,true):rig.cloth?null:fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
+ const skirt=rig.cloth||legacy?null:skirtPose(rig), release=rig.release, toes=[];
  const model=rig.model, local=new T.Vector3(), rest=new T.Vector3();
  model.traverse(n=>{if(n.isBone && /_[LR]ToeBase$/.test(n.name))toes.push(n)});
  let moved=false;
