@@ -266,7 +266,7 @@
       if (skin && typeof song !== "undefined" && song?.id === 10089) {
         fragmentShader=fragmentShader.replace("gl_FragColor =", `
           float wash = smoothstep(.62, 1.02, dot(rgb, vec3(.299,.587,.114)));
-          rgb *= mix(vec3(1.), vec3(.94,.87,.83), wash);
+          rgb *= mix(1.0, .90, wash);
           gl_FragColor =`);
       }
       const main=new T.ShaderMaterial({...params,name:source.name,side:source.side,
