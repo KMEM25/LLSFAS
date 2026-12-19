@@ -65,14 +65,16 @@ window.mvDisplay=(()=>{
     // motion over alternating frames, independently of facial and dance poses.
     stagger:()=>spread() && !light(),
     light,rate,busy:spread,
-    ratio(height){
+    ratio(height,concert=false){
       const dpr=Math.min(2,devicePixelRatio||1);
       const i=level();
       // Preserve high shading and AA. Trim only supersampling after sustained
       // missed frames, with a slower recovery to avoid repeated reallocations.
       if(mobile && settings.quality==="high" && pressure){
         const full=Math.min(Math.max(dpr,1.5),1440/Math.max(1,height));
-        return Math.min(full,Math.max(1,full*(1-.09*pressure)));
+        // Keep concert edges legible when cloth work, rather than fill rate, is slow.
+        const scale=concert ? Math.max(.80,1-.10*pressure) : 1-.09*pressure;
+        return Math.min(full,Math.max(1,full*scale));
       }
       if(mobile && settings.quality==="auto" && i===1)
         return Math.min(Math.max(1,dpr*.9),900/Math.max(1,height));

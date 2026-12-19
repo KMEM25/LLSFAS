@@ -6,6 +6,33 @@ const reader=resolve(process.argv[2]);
 const {build}=await import(pathToFileURL(resolve(reader,'node_modules/esbuild/lib/main.js')));
 import {readFileSync} from "node:fs";
 await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true,minify:true,format:"esm",outfile:"engine/fes.js",define:{"import.meta.env":"{}"},banner:{js:"// Fes x LIVE playback based on Hasu Web Reader (LiveStage and motion)."},plugins:[{name:"catalog",setup(b){
+ // Some mobile HDR targets expose no usable 2x MSAA. Resolve high-contrast
+ // diagonals in the existing composite, with no extra pass or colour buffer.
+ b.onLoad({filter:/[\\/]live[\\/]bloom\.ts$/},({path})=>{
+   const src=readFileSync(path,"utf8")
+     .replace("uniform float uIntensity;", "uniform float uIntensity; uniform vec2 edgePixel;")
+     .replace("uIntensity: { value: VENUE_BLOOM.intensity }","$&, edgePixel: { value: new THREE.Vector2() }")
+     .replace("const c = this.combine;", `$&
+       if (!this.format.samples) c.uniforms.edgePixel.value.set(1 / this.width, 1 / this.height);`)
+     .replace("vec4 src = texture2D(tSource, vUv);",`$&
+       if (edgePixel.x > 0.0) {
+         vec3 l = vec3(0.299,0.587,0.114);
+         vec2 d = edgePixel*0.5;
+         float a = dot(texture2D(tSource,vUv-d).rgb,l);
+         float b = dot(texture2D(tSource,vUv+vec2(d.x,-d.y)).rgb,l);
+         float c = dot(texture2D(tSource,vUv+vec2(-d.x,d.y)).rgb,l);
+         float e = dot(texture2D(tSource,vUv+d).rgb,l);
+         vec2 dir = vec2(a+b-c-e,c+a-b-e)*vec2(-1.0,1.0);
+         float contrast = max(abs(dir.x),abs(dir.y));
+         if (contrast > 0.075) {
+           vec2 stepUV = dir*edgePixel*0.85/contrast;
+           vec3 pair = (texture2D(tSource,vUv+stepUV).rgb+texture2D(tSource,vUv-stepUV).rgb)*0.5;
+           src.rgb = mix(src.rgb,pair,0.58*smoothstep(0.075,0.35,contrast));
+         }
+       }`);
+   if(!src.includes("edgePixel.value.set") || !src.includes("vec2 stepUV"))throw Error("Bloom integration");
+   return {loader:"ts",contents:src};
+ });
  // Each garment uses only a subset of the shared skin. Include control
  // particles as well as output vertices, even for a mesh with no active verts.
  b.onLoad({filter:/cloth\.ts$/},({path})=>{
@@ -56,7 +83,52 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  .replace("${this.costumeBase}/${costume}/${costume}_avatar.json","${new URL('/api/hasu/avatar/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")
  .replace("${this.assetBase}/face/${costume}_face.json","${new URL('/api/hasu/face/',this.assetBase)}${Number(costume.slice(11))+3000000000}.json")
  .replace("${dir}/${costume}.glb","${new URL('/api/hasu/model/',this.assetBase)}${Number(costume.slice(11))+3000000000}.glb")
- .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig);')
+ // The organ hall and station exports omit ambient SH. Preserve the baked wood
+ // under the reflection when directional light misses the stage.
+ .replace('if (isLightbake(src)) return createLightbakeMaterial(src, texture, probe, lit ? light : undefined);',`
+      // Festival decorations have the same texture slots as the Reader's
+      // lightbake and scrolling wind materials. Keep their timeline uniforms.
+      if (shader === "Shader Graphs/RS_VertexWind") {
+        const strips = await createUnlitGraphMaterial(src, texture, this.venueClock);
+        strips.uniforms.uWind.value = 1;
+        strips.transparent = false;
+        strips.depthWrite = true;
+        return strips;
+      }
+      if (isLightbake(src) || shader === "Shader Graphs/RS_Kirakira_Byoubu_2510") {
+        const mat = await createLightbakeMaterial(src, texture, probe, lit ? light : undefined);
+        if (["Sc_bg026_stage_floor", "Sc_bg003_Kanzawa_floor"].includes(src.name) && mat.defines.PBR !== undefined) {
+          mat.fragmentShader = mat.fragmentShader.replace("core = env *",
+            "lit = max(lit, c * dlm * 0.32); core = env *");
+        }
+        return mat;
+      }`)
+ // Current local live packs have no separate timeline prop manifests.
+ .replace('private async loadTimelineProps() {','private async loadTimelineProps() { if (!this.index.hasTimelineProps) return;')
+ // Restore mapped hall furniture and alpha-tested cherry trees. Never
+ // promote textureless helper meshes or additive DMX fixtures to solids.
+ .replace('if (shader === "Universal Render Pipeline/Unlit" || builtin || unlitColor) {',`
+      if (shader === "Shader Graphs/RS_Shadow_Alpha" && src.map && src.transparent) {
+        return new THREE.MeshBasicMaterial({
+          name: src.name, map: src.map, color: src.color, side: src.side, transparent: true,
+          opacity: src.opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+        });
+      }
+      const foliage = shader === "Effect/RS_Cutout" || shader === "Effect/RS_Cutout_AddMap";
+      if (src.map && (foliage || (shader === "Universal Render Pipeline/Lit" && !src.transparent))) {
+        const material = new THREE.MeshBasicMaterial({
+          name: src.name, map: src.map, side: src.side, color: src.color,
+          alphaTest: foliage ? (src.alphaTest || src.userData.unity?.floats?._Cutoff || 0.5) : src.alphaTest,
+          depthWrite: true
+        });
+        material.alphaToCoverage = foliage && this.renderer.getContext().getContextAttributes()?.antialias === true;
+        return material;
+      }
+      $&`)
+ // Only reflective materials need per-mesh bounds to pick a light probe.
+ .replace('unityProbe ?? probeFor(probes, bounds(mesh), sky)', 'unityProbe ?? (srcs.some(s=>readsProbe(s)) ? probeFor(probes, bounds(mesh), sky) : undefined)')
+ .replace('if (!this.disposed && this.time) this.render();','if (!this.disposed && this.time && !this.resizingForFrame) this.render();')
+ .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig,this.useSwingBones?.(av,outfitOf(costume)));')
  .replace('bone.matrixWorld.decompose(_pos, _quat, _scale);','$&rig.sifas?.place(boneName,_pos,_quat,record?.label,holder.children[0]?.children[0]);')
  .replace('this.placeItems(m, rig, t, shown);','$&rig.finishGrip?.(t);')
  .replace('const holder = this.itemHolder(m.cid, entry.item);','if(record?.label==="LiveMic" && boneName==="LeftHand"){rig.grip?.();rig.finishGrip?.(t);}$&')
@@ -70,7 +142,14 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  .replace('this.index.timelines?.length\n        ? fetch(`${this.liveBase}/audience.json`)','this.index.hasAudienceTracks\n        ? fetch(`${this.index.sharedLive}/audience.json`)')
  .replace('new AudienceTimeline(data, this.index.timelines, this.liveBase,','new AudienceTimeline(data, this.index.timelines, this.index.sharedLive,')
  .replace('void this.loadScreens();','if(this.index.hasScreens)void this.loadScreens();')
- .replace('this.applyPose(rig, pose);','rig.release?.();this.applyPose(rig, pose);rig.skirtPose?.();rig.sifas?.(t,this.lips.sample(src.cid,t),blinkAt(m.cid,t),rig.face,this.faceExpression(rig,src,t));')
+ .replace('this.clothJson(outfit)', '(this.skipDonorCloth || this.useSwingBones?.(av,outfit))?null:this.clothJson(outfit)')
+ .replace('if (rig.cloth && !rig.pjsk) {','rig.swingPose?.(t); if (rig.cloth && !rig.pjsk) {')
+ .replace('} else if (dt > 0) {\n                rig.cloth.update(dt);',`} else if (this.deferCloth && rig.clothPhase===this.clothPhase && dt>0 && dt<.034 &&
+                  this.camera.position.distanceToSquared(m.hips)>20) {
+                // Keep lastClothT: the solver consumes the accumulated interval next frame.
+              } else if (dt > 0) {
+                rig.cloth.update(dt);`)
+ .replace('this.applyPose(rig, pose);','rig.release?.();this.applyPose(rig, pose);rig.skirtPose?.(t);rig.sifas?.(t,this.lips.sample(src.cid,t),blinkAt(m.cid,t),rig.face,this.faceExpression(rig,src,t));')
  .replace('else if (this.onAir && (this.cameraTrack || this.timelineCams)) this.applyBroadcastCamera(t);',
    'else if (this.onAir && (this.cameraTrack || this.timelineCams)) {this.applyBroadcastCamera(t);this.autoCamera?.(t,true);}')
  .replace('else this.controls.update();','else if(this.onAir && this.autoCamera)this.autoCamera(t);else this.controls.update();')

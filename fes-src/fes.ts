@@ -69,7 +69,14 @@ function seatedHem(model){
   };
 }
 
-function nativePose(rig) {
+// Switch only the measured winter uniform, Dream Believers and Aurora Flower families.
+// Layered costumes can cost more to refit per vertex than to simulate.
+function supportsSprings(av,outfit) {
+ if(!/^3d_costume_(?:1001|1006|3001|3024)\d{6}$/.test(outfit))return false;
+ return !!window.HasunosoraRig.guestSprings && !!window.ViewerGamePhysics?.reference &&
+   ['Hips','LeftUpperLeg','RightUpperLeg','LeftLowerLeg','RightLowerLeg','LeftFoot','RightFoot'].every(k=>av.bones?.[k]!=null);
+}
+function nativePose(rig,fast) {
  const mesh=rig.model.getObjectByName('Skirt');
  const legs=new Map();
  for(const [key,i] of Object.entries(rig.solver.av.bones)){
@@ -80,8 +87,18 @@ function nativePose(rig) {
  const fitted=mesh?.isSkinnedMesh && !mesh.skeleton.bones.some(b=>/skirt/i.test(b.name)) &&
    ['Hips','LeftUpperLeg','RightUpperLeg','LeftLowerLeg','RightLowerLeg','LeftFoot','RightFoot'].every(k=>legs.has(k));
  const legacy=/^Sac(?:DeA|SuA|DcA|DeB)_Hips$/.test(legs.get('Hips')?.to.name);
- const seated=legacy?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true,true):rig.cloth?null:fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
- const skirt=rig.cloth||legacy?null:skirtPose(rig), release=rig.release, toes=[];
+ // Bind at rest. The concert solver drives the legs directly.
+ const adapter=window.HasunosoraRig;
+ const useSprings=fast &&
+   ['Hips','LeftUpperLeg','RightUpperLeg','LeftLowerLeg','RightLowerLeg','LeftFoot','RightFoot'].every(k=>legs.has(k));
+ if(useSprings){
+   rig.cloth?.dispose();
+   rig.cloth=null;
+   rig.model.updateWorldMatrix(true,true);
+ }
+ const springs=useSprings?adapter.guestSprings(T,rig.model,legs.get('Hips').to):null;
+ const seated=springs?adapter.lowerBody(T,rig.model,legs,true,true,false,springs):legacy?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true,true):rig.cloth?null:fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
+ const skirt=springs||rig.cloth||legacy?null:skirtPose(rig), release=rig.release, toes=[];
  const model=rig.model, local=new T.Vector3(), rest=new T.Vector3();
  model.traverse(n=>{if(n.isBone && /_[LR]ToeBase$/.test(n.name))toes.push(n)});
  let moved=false;
@@ -89,7 +106,7 @@ function nativePose(rig) {
    if(moved){model.position.copy(rest);model.updateMatrix();moved=false}
    release?.();
  };
- return ()=>{
+ return time=>{
    if(toes.length===2 && model.parent){
      const y=Math.min(toes[0].getWorldPosition(local).y,toes[1].getWorldPosition(local).y);
      if(y<-.002 && y>-.12){
@@ -102,7 +119,7 @@ function nativePose(rig) {
      }
    }
    skirt?.();
-   seated?.();
+   seated?.(time);
  };
 }
 // Recorded joint tracks can omit the skirt chains. Swing their roots in
@@ -218,8 +235,30 @@ function contactMask(){
 export function create(container,root,item) {
  let stage,store,start,time=0,visible=false,playing=false,frame,observer,serial=0;
  const base=root+'/'+item.date;
+ // Phase heavy mesh cloth only for distant actors under sustained load.
+ // Keep face, skeleton, lighting and camera at display rate. Never defer a seek.
+ let period=0,slow=0,frames=0,defer=false,pendingSize=false;
  function draw(){
-   if(stage && stage.needsUpdate(start+time)){stage.update(start+time);if(playing&&visible)window.mvDisplay.drawn();}
+   if(stage && pendingSize){
+     pendingSize=false;
+     stage.resizingForFrame=true;
+     try {resize()} finally {stage.resizingForFrame=false}
+   }
+   if(stage && stage.needsUpdate(start+time)){
+     const t=start+time;
+     const dt=t-period;
+     period=t;
+     const target=1/Math.min(60,window.mvDisplay.rate());
+     if(!playing||dt<=0||dt>.12){slow=frames=0;defer=false}
+     else if(stage.members.size>=6){
+       if(dt>target*1.35)slow++;
+       if(++frames===45){defer=slow>(defer?4:12);frames=slow=0}
+     }
+     stage.deferCloth=defer;
+     stage.clothPhase=1-(stage.clothPhase||0);
+     stage.update(t);
+     if(playing&&visible)window.mvDisplay.drawn();
+   }
  }
  function idle(){
    cancelAnimationFrame(frame);
@@ -230,12 +269,12 @@ export function create(container,root,item) {
  }
  function resize(){
    if(!stage)return;
-   const scale=window.mvDisplay.ratio(container.clientHeight)/Math.min(window.devicePixelRatio,2);
+   const scale=window.mvDisplay.ratio(container.clientHeight,true)/Math.min(window.devicePixelRatio,2);
    if(stage.resolution===scale)stage.resize();
    else stage.setResolution(scale);
  }
  return {
-   dispose,resize,setVisible(v){visible=v;if(v)resize();idle()},
+   dispose,resize,requestPlaybackResize(){if(playing)pendingSize=true;else resize()},setVisible(v){visible=v;if(v)resize();idle()},
    snapshot(){stage.render();return stage.renderer.domElement},
    setPlaying(v){playing=v;if(stage){stage.playback.playing=v;stage.invalidate();}idle()},seek(t){time=t;draw()},playbackFrame(t){time=t;draw()},
    setCamera(mode){stage?.setOnAir(mode!=='orbit');idle()},resetOrbit(){stage?.setCamera('front');idle()},
@@ -270,7 +309,7 @@ export function create(container,root,item) {
      for(const m of index.members)m.footShadow??=[];
      start=index.timelines[0].start;
      store=new ChunkStore(base,index);store.prefetch(start);
-     stage=new LiveStage(container,store,index,root,base);stage.loader.register(window.HasunosoraRig.restoreEyeHighlight);stage.playback.playing=playing;stage.useAstc=false;stage.cullMembers=true;
+     stage=new LiveStage(container,store,index,root,base);stage.loader.register(window.HasunosoraRig.restoreEyeHighlight);stage.playback.playing=playing;stage.useAstc=false;stage.useSwingBones=supportsSprings;stage.cullMembers=true;
      if(!stage.textureCap && index.members.length>=5)stage.textureCap=1024;
      if(item.changes || (index.members.length>=9 && (stage.lowMemory || matchMedia("(pointer: coarse)").matches)))stage.textureCap=512;
      observer=new ResizeObserver(resize);observer.observe(container);
@@ -288,7 +327,10 @@ export function create(container,root,item) {
      }));
      if(run!==serial)return;
      let rigError;
-     stage.onRig=(cid,rig)=>{
+     stage.skipDonorCloth=substitutes.size===index.members.length;
+     const clothPhases=new Map(index.members.map((m,i)=>[m.characterId,i%2]));
+     stage.onRig=(cid,rig,fast)=>{
+       rig.clothPhase=clothPhases.get(cid);
        // Tsuzuri's March 2024 GLB has an extra Model offset above the
        // humanoid root. The motion solver already supplies world-space hips.
        let bindOffset;
@@ -302,8 +344,9 @@ export function create(container,root,item) {
        }
        const sub=substitutes.get(cid);
        window.HasunosoraRig.shareSkins(sub?.model || rig.model);
+       window.HasunosoraRig.preparePalette?.(sub?.model || rig.model);
        prepareHands(rig,sub);
-       if(!sub)rig.skirtPose=nativePose(rig);
+       if(!sub)rig[fast?'swingPose':'skirtPose']=nativePose(rig,fast);
        else if(rig.cloth){rig.cloth.dispose();rig.cloth=null}
        if(sub){try{rig.sifas=bridge(rig,sub.model,sub.controls,sub.physics,bindOffset)}catch(e){rigError=e;throw e}}
      };
