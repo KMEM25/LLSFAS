@@ -1312,6 +1312,16 @@ function stop() {
   syncControls();
 }
 
+// The clock extrapolates through stale media readings. Keep the concert's
+// shared motion, lip and camera time close to the soundtrack during stalls.
+function concertFrameTime(previous, media, timing) {
+  if (timing.realign || timing.mode === "free" || !Number.isFinite(media)) return timing.time;
+  // After a slow frame the clock can still be holding a past reading.
+  // Leave larger discontinuities to the clock's seek/realignment logic.
+  const earliest = media - timing.time <= 0.5 ? media - 0.05 : timing.time;
+  return Math.max(previous, earliest, Math.min(timing.time, media + 0.05));
+}
+
 function tick(now) {
   if (!playing) return;
   if(!mvDisplay.accept(now)){animation=requestAnimationFrame(tick);return;}
@@ -1327,10 +1337,13 @@ function tick(now) {
     }
     return;
   }
-  const timing = clock.next(now, audio.currentTime - offset(), !audio.seeking,
+  const media = audio.currentTime - offset();
+  const timing = clock.next(now, media, !audio.seeking,
                            audio.readyState < audio.HAVE_FUTURE_DATA);
   if (timing.realign) audio.currentTime = Math.max(0, timing.time + offset());
-  playhead = Math.min(project.duration, timing.time);
+  const frameTime = fesSongs.has(project.item?.id) && !audio.seeking
+    ? concertFrameTime(playhead, media, timing) : timing.time;
+  playhead = Math.min(project.duration, frameTime);
   scene.playbackFrame(playhead, now);
   updateTime();
   if (playhead >= project.duration) finishPlayback();
