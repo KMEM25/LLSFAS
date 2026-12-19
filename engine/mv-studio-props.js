@@ -221,7 +221,7 @@
           item.actor=actor;
           if(mask&&actor?.umbrellaColor)mesh.material.color.set(actor.umbrellaColor).convertSRGBToLinear();
           else if(mask&&actor?.themeColor)mesh.material.color.setRGB(...actor.themeColor.slice(0,3)).convertSRGBToLinear();
-          item.socket=actor&&findNode(actor,p.path,true);
+          item.socket=actor?.propSockets?.get(p.path) || (actor && findNode(actor,p.path,true));
           item.hand=actor?.hasuRig?.propHand?.(p.path.includes('/LeftHand/')?'Left':'Right');
           if(item.hand)item.offset=item.hand.sourceInverse.clone().multiply(item.hand.targetRest).invert();
         }

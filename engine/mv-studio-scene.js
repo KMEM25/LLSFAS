@@ -1353,6 +1353,36 @@
           const target = targets.get(node.userData.originalName || node.name);
           if (target) names.set(node.name, target);
         });
+        // Alternate costumes can omit the entire prop chain below the wrist.
+        // Transfer the authored transforms, including both handoff animations,
+        // without copying source node IDs or changing the costume's skeleton.
+        const propSockets = new Map();
+        const label = node => node.userData.originalName || node.name;
+        source.scene.traverse(tip => {
+          const side = /^(LeftHand|RightHand)_Decor$/.exec(label(tip))?.[1];
+          if (!side || !targets.has(side)) return;
+          const chain = [];
+          let wrist = tip;
+          while (wrist && label(wrist) !== side) {
+            chain.unshift(wrist);
+            wrist = wrist.parent;
+          }
+          if (!wrist) return;
+          let parent = gltf.scene.getObjectByName(targets.get(side));
+          const wristPath = spec.rig.bones.find(b => b.node === parent?.userData.elichika_node)?.path;
+          if (!parent || !wristPath) return;
+          for (const joint of chain) {
+            const socket = new T.Object3D();
+            socket.name = 'MVGrip_' + joint.name;
+            socket.position.copy(joint.position);
+            socket.quaternion.copy(joint.quaternion);
+            socket.scale.copy(joint.scale);
+            parent.add(socket);
+            names.set(joint.name, socket.name);
+            parent = socket;
+          }
+          propSockets.set([wristPath, ...chain.map(label)].join('/'), parent);
+        });
         const facial = new Set(spec.rig.clips.filter(c => c.sourceRole === "facial").map(c => c.name));
         gltf.animations = gltf.animations.filter(clip => facial.has(clip.name));
         for (const info of spec.dance.clips) {
@@ -1369,6 +1399,7 @@
           });
           gltf.animations.push(clip);
         }
+        return propSockets;
       } finally {
         release(source.scene);
       }
@@ -1477,8 +1508,8 @@
       const gltf = await new Promise((resolve, reject) => stageLoader(entry).parse(bytes, "", resolve, reject));
       await global.ViewerMotionTimeline?.loadUnityEuler?.(gltf);
       if (entry.group === actors) attachDetachedFace(gltf.scene);
-      if (entry.spec.dance) await bindDance(gltf, entry.spec, signal);
-      const record = { root: gltf.scene, themeColor: entry.spec.themeColor, umbrellaColor: entry.spec.umbrellaColor, id: entry.spec.id, group: entry.group, position: entry.spec.position,
+      const propSockets = entry.spec.dance ? await bindDance(gltf, entry.spec, signal) : null;
+      const record = { root: gltf.scene, propSockets, themeColor: entry.spec.themeColor, umbrellaColor: entry.spec.umbrellaColor, id: entry.spec.id, group: entry.group, position: entry.spec.position,
         identity: entry.identity, visibility: [], rig: entry.spec.rig, role: entry.role };
       if (entry.group === effects) {
         record.memberShadowDefaults = gltf.scene.userData?.mvMemberShadowDefaults;
