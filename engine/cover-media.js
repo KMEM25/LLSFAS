@@ -15,7 +15,12 @@ window.localCovers=[{
  singers:[101021,101023,101022,101031,101032,101033,101041,101042,101043]
 });
 
-window.localPropTracks={12058:dataUrl("/api/mv-studio/media/b0fc65cfae4754390ef46f9e0c43dfd5.json")};
+window.localPropTracks={
+  10009:dataUrl("/api/mv-studio/media/063b87b15cbc9c8d2af5a599293d3ff3.json"),
+  12024:dataUrl("/api/mv-studio/media/c11c5bf8b7d7935b3e09bf8627df1422.json"),
+  12027:dataUrl("/api/mv-studio/media/71367ace954339b0aa59e7b26f09ca53.json"),
+  12054:dataUrl("/api/mv-studio/media/646d86bfa22fb9aa92e495f83f8139d2.json"),
+  12058:dataUrl("/api/mv-studio/media/b0fc65cfae4754390ef46f9e0c43dfd5.json")};
 const coverMedia={
   "/vocal/10003.wav": "/api/mv-studio/media/30591c0a3301bfa17cf8fd3e5469cf82.m4a",
   "/vocal/summer-hasu.png": "/api/mv-studio/media/dfbfe2ba533468badf47608db6033009.png",

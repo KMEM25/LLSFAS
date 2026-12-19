@@ -1359,7 +1359,10 @@
         const propSockets = new Map();
         const label = node => node.userData.originalName || node.name;
         source.scene.traverse(tip => {
-          const side = /^(LeftHand|RightHand)_Decor$/.exec(label(tip))?.[1];
+          if (!/^(?:(?:Left|Right)Hand_)?Decor$/.test(label(tip))) return;
+          let ancestor = tip.parent;
+          while (ancestor && !/^(Left|Right)Hand$/.test(label(ancestor))) ancestor = ancestor.parent;
+          const side = ancestor && label(ancestor);
           if (!side || !targets.has(side)) return;
           const chain = [];
           let wrist = tip;
@@ -1367,7 +1370,7 @@
             chain.unshift(wrist);
             wrist = wrist.parent;
           }
-          if (!wrist) return;
+          if (!wrist || !chain.some(n => /^(?:(?:Left|Right)Hand_)?chp\d+$/.test(label(n)))) return;
           let parent = gltf.scene.getObjectByName(targets.get(side));
           const wristPath = spec.rig.bones.find(b => b.node === parent?.userData.elichika_node)?.path;
           if (!parent || !wristPath) return;
@@ -2923,7 +2926,10 @@
         record.memberShadow?.update(defaultMemberShadows, advancingShadow, shadowParameters, memberShadowPrefabs, record.hasuRig.feet);
       }
       for (const r of records) r.kneeGuard?.apply();
-      for (const r of records) r.handGroup?.(records,actors,currentTime);
+      for (const r of records) {
+        r.handGroup?.(records,actors,currentTime);
+        r.prop?.followGrip?.();
+      }
       advanceFocus();
       followFreeView();
       if (viewportDirty || renderHeight !== settings.rendering_resolution) resize();

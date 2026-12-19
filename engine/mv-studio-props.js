@@ -108,20 +108,28 @@
       deform = deformation(root, spec.limit);
       if (!deform) return null;
     }
-    let owner = null, motion = null, activation = [];
+    let owner = null, motion = null, activation = [], grip = null;
+    const autoUpdate = root.matrixAutoUpdate;
+    if (autoUpdate) root.updateMatrix();
+    const rest = root.matrix.clone();
     root.visible = false;
     function detach(actor = owner) {
       if (!owner || actor !== owner) return;
       for (const { skeleton, original } of skins) skeleton.bones = original;
       if (root.parent) root.parent.remove(root);
-      owner = null;
+      if (grip) {
+        root.matrix.copy(rest);
+        root.matrixAutoUpdate = autoUpdate;
+        root.matrixWorldNeedsUpdate = true;
+      }
+      owner = null; grip = null;
       root.visible = false;
     }
     return {
       bind(actor) {
         if (owner === actor) return;
         detach();
-        const node = actor && findNode(actor, spec.bone, rigid);
+        const node = actor?.propSockets?.get(spec.bone) || (actor && findNode(actor, spec.bone, rigid));
         if (!node) return;
         const joints = skins.map(({ paths }) => paths.map((path) => findNode(actor, path, true)));
         if (joints.some((bones) => bones.some((bone) => !bone))) return;
@@ -131,8 +139,27 @@
         skins.forEach(({ skeleton }, index) => { skeleton.bones = joints[index]; });
         owner = actor;
         node.add(root);
+        // Standalone fan uses the same wrist retarget as grouped hand props.
+        const hand = !rigid && actor.hasuRig?.propHand?.(spec.bone.includes('/LeftHand/') ? 'Left' : 'Right');
+        if (hand) {
+          actor.root.add(root);
+          const offset = hand.sourceInverse.clone().multiply(hand.targetRest).invert();
+          const wrist = rest.clone(), inv = rest.clone();
+          const p = root.position.clone(), q = root.quaternion.clone(), s = root.scale.clone();
+          root.matrixAutoUpdate = false;
+          grip = () => {
+            node.updateWorldMatrix(true, false);
+            hand.from.matrixWorld.decompose(p,q,s);
+            hand.to.getWorldPosition(p);
+            hand.to.getWorldQuaternion(q).multiply(offset);
+            wrist.compose(p,q,s).multiply(inv.copy(hand.from.matrixWorld).invert()).multiply(node.matrixWorld);
+            root.matrix.copy(actor.root.matrixWorld).invert().multiply(wrist).multiply(rest);
+            root.matrixWorldNeedsUpdate = true;
+          };
+        }
       },
       detach,
+      followGrip() { if (root.visible) grip?.(); },
       setTracks(tracks) {
         if (rigid) return;
         motion = tracks.find((track) => track.id === spec.track && !track.muted) || null;
