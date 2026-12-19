@@ -436,7 +436,9 @@ async function loadPerformance(id, lineup, signal, report) {
       if(model.memberId!==slot.member)throw Error("Invalid member");
       return {...slot,glb:model.glb,physics:model.rig.physics,controls:model.rig.expressionCatalog?.controls};
     }));
-    return {item,performers,duration:item.duration,soundtrack:{url:fesAudio(item),offset:0}};
+    // Signed source time at viewer zero. Preserve the recorded endpoint.
+    const offset=item.introOffset || 0;
+    return {item,performers,duration:item.duration-offset,soundtrack:{url:fesAudio(item),offset}};
   }
   const key = lineupKey(id, lineup);
   if (warmedProjects.has(key)) return warmedProjects.get(key);
@@ -1273,17 +1275,35 @@ function finishPlayback(){
   ending={cover,timer};
 }
 
+// The first recorded gesture may precede the start of the audio file.
+let leadClock = null;
+function inLead() {
+  return project?.item?.introOffset < 0 && playhead < -offset();
+}
+
 function seek(value) {
   cancelEnding();
   if (!project) return;
   playhead = Math.max(0, Math.min(project.duration, value));
   audio.currentTime = Math.max(0, playhead + offset());
+  if (playing && project.item?.introOffset < 0) {
+    if (inLead()) {
+      audio.pause();
+      leadClock = performance.now() - playhead * 1000;
+    } else if (leadClock !== null) {
+      cancelAnimationFrame(animation);
+      playing = false;
+      leadClock = null;
+      togglePlayback();
+    }
+  }
   clock.seek(playhead, true);
   scene.seek(playhead, project);
   updateTime();
 }
 
 function stop() {
+  leadClock = null;
   playing = false;
   mvDisplay.start(false);
   audio.pause();
@@ -1295,6 +1315,18 @@ function stop() {
 function tick(now) {
   if (!playing) return;
   if(!mvDisplay.accept(now)){animation=requestAnimationFrame(tick);return;}
+  if (leadClock !== null) {
+    playhead = Math.min(-offset(), Math.max(playhead, (now-leadClock)/1000));
+    scene.playbackFrame(playhead, now);
+    updateTime();
+    if (inLead()) animation = requestAnimationFrame(tick);
+    else {
+      leadClock = null;
+      playing = false;
+      togglePlayback();
+    }
+    return;
+  }
   const timing = clock.next(now, audio.currentTime - offset(), !audio.seeking,
                            audio.readyState < audio.HAVE_FUTURE_DATA);
   if (timing.realign) audio.currentTime = Math.max(0, timing.time + offset());
@@ -1314,7 +1346,8 @@ async function togglePlayback() {
   if (playhead >= project.duration - 0.07) seek(0);
   const selectedProject = project;
   try {
-    await audio.play();
+    if (inLead()) leadClock = performance.now() - playhead * 1000;
+    else await audio.play();
     if (busy || selectedProject !== project) return;
     playing = true;
     mvDisplay.start(true, project.performers?.filter(actor=>actor.hasu).length || 0);
@@ -1323,7 +1356,10 @@ async function togglePlayback() {
     syncControls();
     animation = requestAnimationFrame(tick);
   } catch {
-    if (selectedProject === project) feedback("재생 버튼을 눌러 MV를 시작해 주세요.");
+    if (selectedProject === project) {
+      stop();
+      feedback("재생 버튼을 눌러 MV를 시작해 주세요.");
+    }
   }
 }
 
@@ -1398,7 +1434,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=42");
+      const fes = await import("./engine/fes.js?v=44");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {

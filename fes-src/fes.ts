@@ -291,8 +291,8 @@ export function create(container,root,item) {
      stage.resizingForFrame=true;
      try {resize()} finally {stage.resizingForFrame=false}
    }
-   if(stage && stage.needsUpdate(start+time)){
-     const t=start+time;
+   const t=start+time+(item.introOffset || 0);
+   if(stage && stage.needsUpdate(t)){
      const dt=t-period;
      period=t;
      const target=1/Math.min(60,window.mvDisplay.rate());
@@ -358,6 +358,11 @@ export function create(container,root,item) {
      // Older exports lack visibility commands. Preserve all explicit switches.
      for(const m of index.members)m.footShadow??=[];
      start=index.timelines[0].start;
+     // Both seated performers have valid tracks from the first frame.
+     if(item.key==='804')for(const m of index.members){
+       const entrance=m.visibility?.find(v=>v.visible && v.t>start && v.t<start+4.5);
+       if(entrance)entrance.t=start;
+     }
      store=new ChunkStore(base,index);store.prefetch(start);
      index.singleComposite=mobileCast && ["502","720"].includes(item.key) && ["3d_stage_30","3d_stage_39"].includes(index.stage) && canComposite();
      stage=new LiveStage(container,store,index,root,base);stage.loader.register(window.HasunosoraRig.restoreEyeHighlight);stage.playback.playing=playing;stage.useAstc=false;stage.useSwingBones=supportsSprings;stage.cullMembers=true;

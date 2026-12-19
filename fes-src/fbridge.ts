@@ -452,6 +452,21 @@ export function makeDirector(stage,start,item){
    toward.copy(stage.audience).setY(0).normalize();
    side.crossVectors(up,toward);
    const local=(t-start)*10;
+   // Runway enters through a scenic arch. Stay in front of the proscenium
+   // until the soloist clears it. Keep both seated singers in the opening
+   // shot of COCO before returning to the original camera.
+   if((item.key==='616' && local<89) || (item.key==='804' && local<185)){
+     const runway=item.key==='616', u=T.MathUtils.smoothstep(local,0,runway?89:185);
+     target.copy(toward).multiplyScalar(1.6);
+     target.y=runway?1.05:.58+.35*T.MathUtils.smoothstep(local,165,185);
+     if(runway)target.addScaledVector(side,-2.3+u*1.1);
+     view(target,runway?Math.max(8,4.7/(.31*cam.aspect)):Math.max(4.3-.65*u+1.2*T.MathUtils.smoothstep(local,152,185),1.72/(.31*cam.aspect)),0,runway?1.45:.66);
+     cam.up.copy(up);cam.position.copy(eye);cam.lookAt(target);
+     stage.controls.target.copy(target);
+     cam.fov=36;cam.updateProjectionMatrix();
+     shot=-1;focus=tracking=preset=null;wide=false;
+     return;
+   }
    if(plan){
      while(frame>0 && local<plan[frame][0])frame--;
      while(frame+1<plan.length && local>=plan[frame+1][0])frame++;
