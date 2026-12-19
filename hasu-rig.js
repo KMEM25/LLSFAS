@@ -146,7 +146,88 @@
     }
     return {name:"SachiEyeHighlight"};
   }
-  const dynamics=new WeakMap();
+  // SIFAS stage only. Use the viewer's SwingBoneGroupJob in Three world
+  // coordinates. Hasu has no native group catalog, so derive axes/rest
+  // transforms from its SP chains and give mesh skirts virtual hem joints.
+  function guestSprings(T,model,hip){
+    const rows=[], buffers=[], links=[], indices=new Map();
+    const V=()=>new T.Vector3(), Q=()=>new T.Quaternion();
+    const pos=V(),scale=V(),q=Q(),turn=Q(),tip=V();
+    const hem=Array.from({length:8},()=>({offset:V(),amount:0}));
+    function add(node,parent,base,axis,length,limit,offset,panel){
+      const parentIndex=indices.get(parent)??-1;
+      if(node)indices.set(node,rows.length);
+      const local=offset.clone().multiplyScalar(parent.matrixWorld.getMaxScaleOnAxis());
+      rows.push({parentIndex,boneIndex:0,colliderIndex:0,colliderDataCount:0,
+        siblingIndex:-1,localPosition:local.toArray(),boneAxis:axis.toArray(),
+        baseLocalRotation:base.toArray(),boneLength:length,radius:0,
+        dragForce:.49,stiffnessForce:length*.31,externalForce:[0,-length*.009,0],
+        lowRotationLimit:[-limit,-limit,-limit],highRotationLimit:[limit,limit,limit]});
+      buffers.push({position:[],rotation:[],localRotation:[],parentRotation:[],
+        currentTipPosition:[],previousTipPosition:[]});
+      links.push({node,parent,base,offset,axis,length,panel,limit});
+    }
+    model.traverse(n=>{
+      if(!n.isBone || !/_SP_/i.test(n.name) || /Thigh|Breast|_End|_Pivot|_SP_.*Skirt(?!Ribbon|Rbn)/i.test(n.name))return;
+      // Unweighted terminal markers are Object3Ds in glTF. A one-link
+      // ribbon or cuff uses this marker as its only length reference.
+      const child=n.children.find(c=>(c.isBone || /_End(?:_\d+)?$/i.test(c.name)) && !/pivot/i.test(c.name) && c.position.lengthSq()>1e-7);
+      if(!child)return;
+      const len=child.position.length()*n.matrixWorld.getMaxScaleOnAxis();
+      if(len<.006 || len>.6)return;
+      const limit=/FrontHair|HairFront|Hairpin/i.test(n.name)?5:/Hair/i.test(n.name)?12:16;
+      add(n,n.parent,n.quaternion.clone(),child.position.clone().normalize(),len,limit,n.position);
+    });
+    let previous=NaN, springParents;
+    return {hem,addPanel(i,out,down,length){
+      add(null,hip,Q(),down,length,10,out.clone().multiplyScalar(.12),hem[i]);
+    },step(time){
+      const dt=time-previous;
+      if(dt===0)return;
+      const reset=!(dt>0 && dt<.12);
+      previous=time;
+      // Links sample only their parent transforms before the spring job.
+      // Include panel parents added by lowerBody before the first tick.
+      if(!springParents){
+        const seen=new Set();
+        function include(n){
+          if(!n||n===model||seen.has(n))return;
+          include(n.parent);seen.add(n);
+        }
+        for(const link of links)include(link.parent);
+        springParents=Array.from(seen);
+      }
+      model.updateWorldMatrix(true,false);
+      for(const n of springParents)n.updateWorldMatrix(false,false);
+      for(let i=0;i<links.length;i++){
+        const l=links[i],b=buffers[i];
+        l.parent.matrixWorld.decompose(pos,q,scale);
+        q.toArray(b.parentRotation);
+        pos.copy(l.offset).applyMatrix4(l.parent.matrixWorld).toArray(b.position);
+        if(reset){
+          tip.copy(l.axis).applyQuaternion(q.multiply(l.base)).multiplyScalar(l.length).add(pos);
+          tip.toArray(b.currentTipPosition);tip.toArray(b.previousTipPosition);
+        }
+      }
+      window.ViewerGamePhysics.reference.stepJob(rows,buffers,[],[],{kind:"group",converted:true,colliders:false});
+      for(let i=0;i<links.length;i++){
+        const l=links[i],b=buffers[i],parent=rows[i].parentIndex;
+        q.fromArray(parent<0?b.parentRotation:buffers[parent].rotation).invert();
+        turn.fromArray(b.rotation).premultiply(q).normalize();
+        if(l.node){
+          // Limit angular velocity as well as excursion. A spring crossing
+          // the rest axis must not snap from one hard stop to the other.
+          q.copy(l.base).rotateTowards(turn,l.limit*Math.PI/180);
+          if(reset)l.node.quaternion.copy(l.base);
+          else l.node.quaternion.rotateTowards(q,dt*(l.limit===16?5:4));
+        }else{
+          l.panel.offset.copy(l.axis).applyQuaternion(turn).sub(l.axis).multiplyScalar(l.length);
+        }
+      }
+    }};
+  }
+
+
   async function load(T, url) {
     const loader = new T.GLTFLoader();
     loader.register(restoreEyeHighlight);
@@ -166,29 +247,13 @@
       };
       return {name: "HasunosoraEmptyMorphTargets"};
     });
-    const id=String(url).match(/(\d{10})\.glb/);
-    const [g,data]=await Promise.all([loader.loadAsync(url),id && clothData('3d_costume_'+(Number(id[1])-3000000000))]);
-    if(data){
-      const {createCostumeCloth,tagGltfOrigNames}=await import('./engine/fes.js?v=36');
-      tagGltfOrigNames(g);
-      // The studio uses Three r128, before BufferAttribute.getComponent.
-      g.scene.traverse(n=>{
-        for(const key of ['skinIndex','skinWeight']){
-          const a=n.geometry?.attributes[key];
-          if(a&&!a.getComponent)a.getComponent=function(i,c){
-            return this[['getX','getY','getZ','getW'][c]](i);
-          };
-        }
-      });
-      const sim=protectCloth(g.scene,createCostumeCloth(g.scene,data),data.costume);
-      if(sim)dynamics.set(g.scene,sim);
-    }
+    const g=await loader.loadAsync(url);
     return g;
   }
 
   const vowels = ["lip_close", "lip_a", "lip_i", "lip_u", "lip_e", "lip_o"];
   const eyeCues = {
-    Close: [1, 1, 0], Closish: [1, 1, 0], Close_Smile: [1, 1, 1],
+    Close: [1, 1, 0], Closish: [.14, .14, 0], Close_Smile: [1, 1, 1],
     Tightly: [1, 1, 0], WinkL: [1, 0, 0], WinkR: [0, 1, 0],
     Open: [0, 0, 0], WideOpen: [0, 0, 0],
   };
@@ -201,7 +266,7 @@
     for (const index of [slot, slot - 1]) {
       let hash = Math.imul(index ^ Math.imul(seed, 0x9e3779b1), 0x85ebca6b);
       hash = Math.imul(hash ^ (hash >>> 16), 0xc2b2ae35);
-      const offset = ((hash ^ (hash >>> 16)) >>> 0) / 4294967296 * 3.7;
+      const offset = .55 + ((hash ^ (hash >>> 16)) >>> 0) / 4294967296 * 2.9;
       const elapsed = time - index * interval - offset;
       if (elapsed >= 0 && elapsed < .2) {
         // Hold full closure for several frames even on a 30 Hz display.
@@ -290,6 +355,7 @@
     }).sort((a, b) => a.event.start - b.event.start);
     // Start at the first cue that could still overlap this second, even
     // when seeking backwards or playing a song with sustained vowels.
+    const eyeBeats=sources.filter(s=>s.event.holdGaze || s.eye && Math.max(s.eye[0],s.eye[1])===1 && (s.event.weight??1)>=.45);
     const cueStart=new Map();
     const blend = new Float32Array(vowels.length);
     function draw(rows, strength, poseWeight = 1) {
@@ -319,7 +385,8 @@
         if (time > event.start + event.duration) continue;
         const weight = window.ViewerMotionTimeline.weight(event, time);
         if(source.mood){
-          if(weight>moodWeight){mood=source.mood;moodWeight=weight;}
+          const amount=weight*(event.moodScale ?? (event.label==='WideOpen' ? .45 : 1));
+          if(amount>moodWeight){mood=source.mood;moodWeight=amount;}
         } else if (source.eye) {
           const [l, r, smileEye] = source.eye;
           // Separate the cue strength from its easing envelope. Weak accents
@@ -338,7 +405,9 @@
           blend[source.vowel] += weight;
         }
       }
-      const blink = left || right ? 0 : blinkAt(seed, time);
+      // Do not start a procedural blink next to an authored blink or wink.
+      const auto=blinkAt(seed,time);
+      const blink=auto && !eyeBeats.some(({event:e})=>time>=e.start-.45 && time<=e.start+e.duration+.45) ? auto : 0;
       left = Math.max(left, blink);
       right = Math.max(right, blink);
       const both = Math.min(left, right);
@@ -544,7 +613,7 @@
     return Number.isFinite(gap)?T.MathUtils.clamp(gap,.08,.64):.16;
   }
 
-  function lowerBody(T, model, pairs, followHem=false, concert=false, simulated=false) {
+  function lowerBody(T, model, pairs, followHem=false, concert=false, simulated=false, springs=null) {
     const hip=pairs.get("Hips").to, V=()=>new T.Vector3();
     // Legacy Sachi outfits use UTJ chains with incomplete thigh colliders.
     // Keep their hair springs but solve the skirt in pelvis space on both stages.
@@ -577,6 +646,7 @@
         kneeSpaceOffsetFront:.02,kneeSpaceOffsetOther:.04,kneeSpaceOffsetForce:.2,
         parentForward:out.toArray(),parentMatrix:basis.toArray(),pivot:[0,0,0],
         boneAxis:down.toArray(),length};
+      springs?.addPanel(i,out,down,length);
       return {state,out,limit:0};
     });
     const knees=drivers.map(()=>[0,0,0]);
@@ -625,7 +695,7 @@
       if(!mesh.isSkinnedMesh)return;
       if(simulated && !legacy)return;
       const named=/skirt/i.test(mesh.name+" "+mesh.parent.name);
-      const mask=mesh.skeleton.bones.map(b=>/skirt/i.test(b.name));
+      const mask=mesh.skeleton.bones.map(b=>/skirt/i.test(b.name) && !(springs && /Ribbon|Rbn/i.test(b.name)));
       if(!named&&!mask.some(Boolean))return;
       const {position,skinIndex,skinWeight}=mesh.geometry.attributes;
       const legMask=mesh.skeleton.bones.map(b=>legs.some(([upper])=>upper.to===b));
@@ -689,29 +759,67 @@
         v.leftW=T.MathUtils.smoothstep(v.lateral,-.8,.35);
         v.rightW=T.MathUtils.smoothstep(-v.lateral,-.8,.35);
       }
-      panels.push({attr,verts,back,fitted,linked,seams:new Uint32Array(seams)});
+      // The rest-pose weights never change while dancing. Store them
+      // contiguously, only for the direct hem path, at full precision.
+      const pleats=(linked || (followHem && clearance<=.09)) ? new Float64Array(verts.length*8) : null;
+      if(pleats)for(let i=0;i<verts.length;i++){
+        const {lateral,depth,facing,p,flare}=verts[i],j=i*8;
+        const gain=T.MathUtils.smoothstep(depth,-.055,.03);
+        pleats[j]=T.MathUtils.smoothstep(lateral,-1,-.47);
+        pleats[j+1]=T.MathUtils.smoothstep(-lateral,-1,-.47);
+        pleats[j+2]=T.MathUtils.smoothstep(depth,.05,.28)*Math.min(.35,clearance*.58+flare*.65+.06);
+        pleats[j+3]=gain*T.MathUtils.smoothstep(facing,-.66,concert ? -.045 : .14);
+        pleats[j+4]=p.dot(front)-center.dot(front);
+        pleats[j+5]=T.MathUtils.smoothstep(Math.abs(lateral),.1,.9)*Math.max(0,depth)/length;
+        pleats[j+6]=lateral*(concert ? .059 : .044)*gain;
+        pleats[j+7]=T.MathUtils.smoothstep(depth,-.045,.065)*(1-T.MathUtils.smoothstep(facing,-.4,.32));
+      }
+      panels.push({attr,verts,back,fitted,linked,pleats,seams:new Uint32Array(seams)});
     });
     const v=V(),delta=V(),offset=V(),tmp=V();
     // The final drape and knee rotations can reintroduce contact. Push
     // overlapping vertices out along the local surface of the moving leg.
+    function settlePanel(vert,bend){
+      const {a,b,f,radial,thigh,w,depth,facing}=vert,h=springs.hem;
+      v.addScaledVector(radial,w*thigh*thigh*(h[a].amount*(1-f)+h[b].amount*f));
+      // When the knee folds, the front pleats can overshoot the thigh.
+      // Let them drop only as far as the nearest leg surface permits.
+      if(depth<.04 || facing<-.35)return;
+      const rise=depth-tmp.subVectors(v,center).dot(gravity);
+      if(rise<=.033)return;
+      const fold=T.MathUtils.smoothstep(bend,.45,1.25);
+      let fall=Math.min(.09,(rise-.033)*(.55-.28*fold))*w*
+        T.MathUtils.smoothstep(facing,-.35,.18)*T.MathUtils.smoothstep(depth,.04,.23);
+      for(const cap of capsules){
+        tmp.subVectors(v,cap.a);
+        tmp.addScaledVector(cap.dir,-T.MathUtils.clamp(tmp.dot(cap.dir)*cap.inv,0,1));
+        fall=Math.min(fall,tmp.length()-cap.radius-.005);
+        if(fall<=0)return;
+      }
+      v.addScaledVector(gravity,fall);
+    }
     function clearLegs(radial){
-      for(let pass=0;pass<5;pass++){
+      // At a crossed knee, alternating projections can need extra
+      // passes. Exit immediately for the overwhelming majority of verts.
+      for(let pass=0;pass<(springs?10:5);pass++){
         let moved=false;
         for(const cap of capsules){
           if(v.x<cap.x0||v.x>cap.x1||v.y<cap.y0||v.y>cap.y1||v.z<cap.z0||v.z>cap.z1)continue;
           tmp.subVectors(v,cap.a);
           tmp.addScaledVector(cap.dir,-T.MathUtils.clamp(tmp.dot(cap.dir)*cap.inv,0,1));
           const d2=tmp.lengthSq();
-          if(d2>=cap.radius*cap.radius)continue;
+          // Allow for triangles spanning the curved surface between vertices.
+          const radius=cap.radius+(springs ? .004 : 0);
+          if(d2>=radius*radius-(springs?1e-9:0))continue;
           // At a folded knee the closest direction can point between
           // thigh and shin. Bias deeply embedded points toward the pleat.
           const r=Math.sqrt(d2),normal=tmp.dot(radial);
-          const outward=pass>0 ? Math.min(.035,2*(cap.radius-r)) :
-            Math.min(cap.radius-r,Math.max(0,.04-normal));
+          const outward=pass>0 ? Math.min(.035,2*(radius-r)) :
+            Math.min(radius-r,Math.max(0,.04-normal));
           tmp.addScaledVector(radial,outward);
           v.addScaledVector(radial,outward);
           if(tmp.lengthSq()<1e-10)tmp.copy(radial).multiplyScalar(.00001);
-          v.addScaledVector(tmp,Math.max(0,cap.radius/tmp.length()-1));
+          v.addScaledVector(tmp,Math.max(0,radius/tmp.length()-1));
           moved=true;
         }
         if(!moved)break;
@@ -729,7 +837,7 @@
       {a:V(),b:V(),node:d.foot.to,dir:V(),radius:.057}
     ]);
     return time=>{
-      if(!simulated)sway(time);
+      if(!simulated && !springs)sway(time);
       if(toes[0].from!==toes[0].to){
       // Preserve the source jump, but do not transfer a buried toe to the guest rig.
       const sourceY=lowest("from"), targetY=lowest("to");
@@ -737,6 +845,7 @@
       hip.getWorldPosition(v);v.y+=lift;
       hip.position.copy(hip.parent.worldToLocal(v));
       }
+      springs?.step(time);
       if(!panels.length)return;
       if(!legacy && window.mvDisplay?.light() && time>=lastCloth && time-lastCloth<.032 && time!==lastCloth)return;
       lastCloth=time;
@@ -747,7 +856,7 @@
         point(d.foot.to,d.shin).sub(d.pivot).sub(d.ankle).sub(d.move);
       }
       gravity.set(0,-1,0).transformDirection(inverse);
-      if(solved && gravity.distanceToSquared(lastGravity)<1e-6 && drivers.every((d,i)=>d.move.distanceToSquared(lastLegs[i].move)<toleranceSq &&
+      if(!springs && solved && gravity.distanceToSquared(lastGravity)<1e-6 && drivers.every((d,i)=>d.move.distanceToSquared(lastLegs[i].move)<toleranceSq &&
           d.shin.distanceToSquared(lastLegs[i].shin)<toleranceSq))return;
       drivers.forEach((d,i)=>{lastLegs[i].move.copy(d.move);lastLegs[i].shin.copy(d.shin)});
       lastGravity.copy(gravity);
@@ -762,12 +871,13 @@
         cap.side=cap.dir.dot(left);
         cap.forward=cap.dir.dot(front)*1.17;
         cap.ease=.074*T.MathUtils.smoothstep(Math.abs(cap.forward),.025,.26);
-        cap.x0=Math.min(cap.a.x,cap.b.x)-cap.radius;
-        cap.x1=Math.max(cap.a.x,cap.b.x)+cap.radius;
-        cap.y0=Math.min(cap.a.y,cap.b.y)-cap.radius;
-        cap.y1=Math.max(cap.a.y,cap.b.y)+cap.radius;
-        cap.z0=Math.min(cap.a.z,cap.b.z)-cap.radius;
-        cap.z1=Math.max(cap.a.z,cap.b.z)+cap.radius;
+        const extent=cap.radius+(springs ? .004 : 0);
+        cap.x0=Math.min(cap.a.x,cap.b.x)-extent;
+        cap.x1=Math.max(cap.a.x,cap.b.x)+extent;
+        cap.y0=Math.min(cap.a.y,cap.b.y)-extent;
+        cap.y1=Math.max(cap.a.y,cap.b.y)+extent;
+        cap.z0=Math.min(cap.a.z,cap.b.z)-extent;
+        cap.z1=Math.max(cap.a.z,cap.b.z)+extent;
         cap.inv=1/Math.max(1e-6,cap.dir.lengthSq());
       }
       // A horizontal thigh needs the front panel to turn over the knee.
@@ -818,41 +928,36 @@
       const nearL=T.MathUtils.smoothstep(leftLift.bend-clearance,0,.18);
       const nearR=T.MathUtils.smoothstep(rightLift.bend-clearance,0,.18);
       const sideWeightFor=side=>contact-(1-share)*Math.abs(side)*(contact-(side>0?nearL:nearR))*.74;
-      for(const {attr,verts,back,fitted,linked,seams} of panels){
+      if(springs)for(let i=0;i<8;i++){
+        const h=springs.hem[i];
+        h.amount=T.MathUtils.clamp(h.offset.dot(sectors[i].out)*.38,-.007,.026);
+      }
+      for(const {attr,verts,back,fitted,linked,pleats,seams} of panels){
         for(let index=0;index<verts.length;index++){
           const {i,p,radial,w,thigh,shin,a,b,f,room,weights,leftW,rightW,frontW,backW,depth}=verts[index];
           // Keep a fitted cross-section around both legs even if a knee
           // traverses the whole panel in a single frame.
-          if(linked || (followHem && clearance<=.09)){
+          if(pleats){
             v.copy(p);
-            const {facing,lateral}=verts[index];
-            // Rotate the front pleats around the waist. Leave the back
-            // hanging and allow extra width only where the knee advances.
-            const gain=T.MathUtils.smoothstep(depth,-.055,.03);
-            const theta=Math.max(leftLift.pitch*T.MathUtils.smoothstep(lateral,-1,-.47),
-              rightLift.pitch*T.MathUtils.smoothstep(-lateral,-1,-.47));
-            const ease=T.MathUtils.smoothstep(depth,.05,.28);
-            const slack=Math.min(.35,clearance*.58+verts[index].flare*.65+.06);
-            const turn=Math.max(0,theta-ease*slack)*gain*T.MathUtils.smoothstep(facing,-.66,concert ? -.045 : .14);
-            const dz=tmp.subVectors(p,center).dot(front)-.058;
-            const dy=depth+.074;
-            const s=Math.sin(turn),c=Math.cos(turn);
-            v.addScaledVector(down,dy*(c-1)-dz*s).addScaledVector(front,dy*s+dz*(c-1));
+            const {lateral}=verts[index],j=index*8;
+            const theta=Math.max(leftLift.pitch*pleats[j],rightLift.pitch*pleats[j+1]);
+            const turn=Math.max(0,theta-pleats[j+2])*pleats[j+3];
+            const z=pleats[j+4],dz=z-.058,dy=depth+.074;
+            if(turn){
+              const s=Math.sin(turn),c=Math.cos(turn);
+              v.addScaledVector(down,dy*(c-1)-dz*s).addScaledVector(front,dy*s+dz*(c-1));
+            }
             const side=lateral>0?leftLift.side:rightLift.side;
-            const spread=(side*lateral>0?side:0)*T.MathUtils.smoothstep(Math.abs(lateral),.1,.9);
-            v.addScaledVector(left,spread*Math.max(0,depth)/length
-              + lateral*(concert ? .059 : .044)*gain*T.MathUtils.smoothstep(theta,.28,1.1));
-            // During a bow the pelvis pitches forward over planted feet.
-            // Let the back pleats fall with gravity too.
-            if(drape && depth>-.045){
-              const z=tmp.subVectors(p,center).dot(front);
-              const tilt=drape*T.MathUtils.smoothstep(depth,-.045,.065);
-              const sn=gravity.dot(front), cs=gravity.dot(down);
+            v.addScaledVector(left,(side*lateral>0?side*pleats[j+5]:0)
+              +pleats[j+6]*T.MathUtils.smoothstep(theta,.28,1.1));
+            if(drape && pleats[j+7]){
+              const sn=gravity.dot(front),cs=gravity.dot(down);
               tmp.copy(p).addScaledVector(front,(depth+.04)*sn+z*(cs-1))
                 .addScaledVector(down,(depth+.04)*(cs-1)-z*sn);
-              v.lerp(tmp,tilt*(1-T.MathUtils.smoothstep(facing,-.4,.32)));
+              v.lerp(tmp,drape*pleats[j+7]);
             }
-            if(legacy)clearLegs(radial);
+            if(springs)settlePanel(verts[index],bend);
+            if(legacy || springs)clearLegs(radial);
             v.applyMatrix4(back);
             attr.setXYZ(i,v.x,v.y,v.z);
             continue;
@@ -987,7 +1092,8 @@
             v.lerp(tmp,T.MathUtils.smoothstep(depth,-.03,.055)*T.MathUtils.smoothstep(bend,.5,1.1)*
               T.MathUtils.smoothstep(facing,-.62,.03));
           }
-          if(legacy)clearLegs(radial);
+          if(springs)settlePanel(verts[index],bend);
+          if(legacy || springs)clearLegs(radial);
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
         }
@@ -1215,15 +1321,16 @@
     const heightRatio = T.MathUtils.clamp(legRatio, .75, 1.25);
     const fingers=fingerMotion(T,byName);
     const rotatePose=window.HasunosoraRig.poseRotations(T,sourceRoot,pairs,fingers);
-    const sim=dynamics.get(model);
-    let previous=NaN;
-    const solveLegs=lowerBody(T,model,byName,true,false,!!sim);
-    const sampleFace = faceRig(model, face, events || [], slot);
+    const springs=guestSprings(T,model,hips.to);
+    const solveLegs=lowerBody(T,model,byName,true,false,false,springs);
+    const sampleFace = faceRig(model, face, events || [], events?.[0]?.blinkSeed ?? slot);
     setLighting.addOutlines();
     hideTransformBranches(sourceRoot);
 
     const feet=new Map(pairs.filter(pair=>pair.human.endsWith("Toes")).map(pair=>[pair.from,pair.to]));
-    return { setLighting, feet, model, pelvis:hips.to, update(time) {
+    return { setLighting, feet, model, pelvis:hips.to,
+      propHand(side){return byName.get(side+'Hand');},
+      update(time) {
       sourceRoot.updateWorldMatrix(true, false);
       rootTransform.copy(sourceRoot.matrixWorld).invert();
       hips.from.getWorldPosition(localHip).applyMatrix4(rootTransform).sub(sourceRest);
@@ -1234,16 +1341,9 @@
       hips.to.position.copy(localHip.applyMatrix4(inverseParent));
       rotatePose();
       solveLegs(time);
-      if(sim){
-        const dt=time-previous;
-        if(!Number.isFinite(dt)||dt<0||dt>.15)sim.reset();
-        // The cloth solver refreshes the full tree after restoring spring bones.
-        sim.update(dt>0&&dt<=.15?dt:0);
-        previous=time;
-      }
       sampleFace?.(time);
     } };
   }
 
-  window.HasunosoraRig = { create, load, restoreEyeHighlight, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
+  window.HasunosoraRig = { guestSprings, preparePalette, create, load, restoreEyeHighlight, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
 })();

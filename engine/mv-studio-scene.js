@@ -517,6 +517,35 @@
 
     const audienceDirection = new T.Vector3();
     function renderView(camera) {
+      for(const record of records)if(record.water && record.waterNode.visible){
+        const {mirror,target,wave}=record.water;
+        wave.value=currentTime;
+        const old=renderer.getRenderTarget(),planes=renderer.clippingPlanes;
+        camera.updateWorldMatrix(true,false);
+        mirror.matrixAutoUpdate=false;
+        mirror.matrix.makeScale(1,-1,1);
+        const plane=record.waterNode;
+        plane.updateWorldMatrix(true,false);
+        const level=record.water.center.copy(plane.geometry.boundingBox.min).applyMatrix4(plane.matrixWorld).y;
+        record.water.clip[0].constant=-level-.02;
+        mirror.matrix.elements[13]=2*level;
+        mirror.matrix.multiply(camera.matrixWorld);
+        mirror.matrixWorldNeedsUpdate=true;
+        mirror.projectionMatrix.copy(camera.projectionMatrix);
+        mirror.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+        const hidden=[];
+        stage.traverse(n=>{
+          if(n.visible && /stageA_opa_ref|refretion|stageCref/i.test(n.material?.name||'')){
+            hidden.push(n);n.visible=false;
+          }
+        });
+        try{
+          renderer.clippingPlanes=record.water.clip;
+          renderer.setRenderTarget(target);
+          renderer.clear();
+          renderer.render(stage,mirror);
+        }finally{for(const n of hidden)n.visible=true;renderer.clippingPlanes=planes;renderer.setRenderTarget(old)}
+      }
       if (camera === liveCamera && post) {
         const source = focusSource();
         // On reverse shots in these venues the audience is on the +Z side.
@@ -600,7 +629,10 @@
       record.constraints?.restorePose();
       record.nodeScaling?.resetHeight();
       const performer = performers.get(record.id);
-      if (performer) actorPose(record, performer);
+      if (performer) {
+          actorPose(record, performer);
+          if (performer.live103) window.placeLive103(record.root, performer.live103, currentTime);
+        }
       if (record.motion) record.motion.evaluatePose(time, { split: false });
       else if (record.sifacDance) record.sifacDance.update(time);
       else if (record.mixer) record.mixer.setTime(time);
@@ -962,6 +994,7 @@
       record.outfitMaterials?.dispose();
       record.penlight?.dispose();
       record.stageFlash?.dispose();
+      record.water?.target.dispose();
       record.stageMaterial?.dispose();
       record.stagePropLight?.dispose();
       record.stageColoring?.dispose();
@@ -1234,7 +1267,8 @@
         }
         if (["effect", "props", "background"].includes(asset.kind) && asset.previewUrl &&
             (!value.stage || asset.previewUrl !== value.stage.effectsGlb)) {
-          entries.push({ spec: { glb: asset.previewUrl }, group: effects, role: asset.kind });
+          const handData=asset.kind==="props" && global.localPropTracks?.[value.source?.liveId];
+          entries.push({ spec: { glb: asset.previewUrl,handData }, group: effects, role: asset.kind });
         }
       }
       if (stageOnly) return entries;
@@ -1415,12 +1449,36 @@
       }
     }
 
+    // Unity static batching shares a vertex buffer. Each renderer owns only
+    // its original firstSubMesh/subMeshCount range and starts at material 0.
+    const stageBatches={
+      '51272899bae2f76e3cc6ae7e1e09b426':{10:[7,1],11:[0,7]},
+      '65e6cb7e34fba94a984fd5fdd49866da':{22:[7,1],23:[0,7]},
+      'ed70a880c8be4b30028817ae4b30147f':{22:[4,2],23:[6,2],24:[0,4]},
+      'b28323ba5b03be54d9171c5d7ada0a14':{20:[0,1],21:[1,3]}
+    };
+    function stageLoader(entry){
+      const loader=new T.GLTFLoader();
+      const ranges=stageBatches[entry.spec.glb?.split('/').pop().split('.')[0]];
+      if(ranges)loader.register(parser=>({name:'SifasStaticBatch',beforeRoot(){
+        for(const mesh of parser.json.meshes){
+          const all=mesh.primitives;
+          const range=ranges[all[0]?.extras?.viewerMesh?.renderer];
+          if(!range||all.length<=range[1])continue;
+          const [first,count]=range;
+          mesh.primitives=all.slice(first,first+count).map((part,i)=>({
+            ...part,material:all[i].material,extras:{...all[i].extras,viewerMesh:part.extras.viewerMesh}
+          }));
+        }
+      }}));
+      return loader;
+    }
     async function buildRecord(entry, bytes, active, signal) {
-      const gltf = await new Promise((resolve, reject) => new T.GLTFLoader().parse(bytes, "", resolve, reject));
+      const gltf = await new Promise((resolve, reject) => stageLoader(entry).parse(bytes, "", resolve, reject));
       await global.ViewerMotionTimeline?.loadUnityEuler?.(gltf);
       if (entry.group === actors) attachDetachedFace(gltf.scene);
       if (entry.spec.dance) await bindDance(gltf, entry.spec, signal);
-      const record = { root: gltf.scene, id: entry.spec.id, group: entry.group, position: entry.spec.position,
+      const record = { root: gltf.scene, themeColor: entry.spec.themeColor, umbrellaColor: entry.spec.umbrellaColor, id: entry.spec.id, group: entry.group, position: entry.spec.position,
         identity: entry.identity, visibility: [], rig: entry.spec.rig, role: entry.role };
       if (entry.group === effects) {
         record.memberShadowDefaults = gltf.scene.userData?.mvMemberShadowDefaults;
@@ -1431,6 +1489,11 @@
       let ready = false;
       try {
         if (!active()) return null;
+        if (entry.spec.handData) {
+          const response=await fetch(entry.spec.handData,{signal});
+          if(!response.ok)throw new Error("Missing prop track "+entry.spec.handData);
+          record.handGroup=global.MVStudioProps.handGroup(T,gltf.scene,await response.json());
+        }
         if (entry.spec.attachment) {
           record.prop = global.MVStudioProps?.create(gltf.scene, entry.spec.attachment);
           if (!record.prop) throw new Error("The animated prop preview could not be opened.");
@@ -1462,6 +1525,7 @@
           if (entry.group !== effects) return;
           for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
             const name = material.name || "";
+            if(name==='cmn_mat_wtr_01')record.waterNode=node;
             if (/(?:^|_)add(?:_|$)/i.test(name)) {
               material.blending = T.AdditiveBlending;
               material.transparent = true;
@@ -1480,6 +1544,29 @@
             active, maxTextureSize: renderer.capabilities.maxTextureSize,
           });
           if (!active()) return null;
+          if(record.waterNode){
+            const target=new T.WebGLRenderTarget(512,288);
+            const wave={value:0};
+            const node=record.waterNode;
+            node.material=new T.ShaderMaterial({
+              side:T.DoubleSide,uniforms:{reflection:{value:target.texture},wave},
+              vertexShader:`varying vec4 screen; varying vec3 pos;
+                void main(){pos=(modelMatrix*vec4(position,1.)).xyz;
+                gl_Position=screen=projectionMatrix*viewMatrix*vec4(pos,1.);}`,
+              fragmentShader:`uniform sampler2D reflection;uniform float wave;
+                varying vec4 screen;varying vec3 pos;
+                void main(){
+                  vec2 uv=.5+.5*screen.xy/screen.w;
+                  uv.y+=.002*sin(pos.z*17.+wave*2.+pos.x)+.001*sin(pos.x*8.+wave);
+                  vec3 col=texture2D(reflection,uv).rgb*.4;
+                  for(int i=0;i<4;i++){float a=float(i)*1.570796;
+                    col+=.15*texture2D(reflection,uv+.004*vec2(cos(a),sin(a))).rgb;}
+                  gl_FragColor=vec4(mix(col,vec3(.37,.7,.88),.46),1.);
+                }`
+            });
+            if(!node.geometry.boundingBox)node.geometry.computeBoundingBox();
+            record.water={target,wave,center:new T.Vector3(),mirror:new T.PerspectiveCamera(),clip:[new T.Plane(new T.Vector3(0,1,0),.98)]};
+          }
           record.stagePropLight = await global.MVStudioPropLight?.apply?.(T, record.root, gltf.parser, { active });
           if (!active()) return null;
           record.stageColoring = await global.MVStudioStageColoring?.apply(T, record.root, gltf.parser);
@@ -1784,6 +1871,10 @@
       const pendingStage = reusableStage(entries, replacement < 0 && preferences?.reuseStage);
       if (!pendingStage) cancelStagePreparation(false);
       project = value;
+      // Outdoor plaza mesh is 0.602 m below the authored dance floor.
+      const plazaLift = Number(value?.source?.liveId) === 12058 ? .602024 : 0;
+      stage.position.y = plazaLift;
+      stage.updateMatrix();
       dofWarnings.clear();
       dofApplied = dofPrevious = null;
       if (request) request.abort();
@@ -2717,7 +2808,10 @@
         record.constraints?.restorePose();
         record.nodeScaling?.resetHeight();
         const performer = performers.get(record.id);
-        if (performer) actorPose(record, performer);
+        if (performer) {
+          actorPose(record, performer);
+          if (performer.live103) window.placeLive103(record.root, performer.live103, currentTime);
+        }
         if (record.motion) {
           record.motion.evaluatePose(currentTime, { split: activeSplitGazeCameras !== null });
           record.motion.applyVisibility(currentTime);
@@ -2790,11 +2884,15 @@
         }
       }
       for (const record of records) if (record.hasuRig) {
-        record.hasuRig.update(currentTime);
+        // Original skeletons stay live for gaze targets. The guest mesh and
+        // spring pass are only needed for camera-visible cover performers.
+        if(record.root.visible || !(project?.coverLineup || project?.coverPerformance))
+          record.hasuRig.update(currentTime);
         // Sample contact after retargeting and foot-height correction.
         record.memberShadow?.update(defaultMemberShadows, advancingShadow, shadowParameters, memberShadowPrefabs, record.hasuRig.feet);
       }
       for (const r of records) r.kneeGuard?.apply();
+      for (const r of records) r.handGroup?.(records,actors,currentTime);
       advanceFocus();
       followFreeView();
       if (viewportDirty || renderHeight !== settings.rendering_resolution) resize();

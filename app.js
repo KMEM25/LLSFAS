@@ -142,6 +142,23 @@ function castLabel(item) {
   const options=versionsBySong.get(item.id);
   return item.slots && tr("멤버 {n}인",{n:options?options.map(v=>v.slots).join(" / "):item.slots});
 }
+// A cover owns its library identity and saved unit. Only stage and dance
+// data are shared with the original, so the SIFAS renderer still handles it.
+const localCovers = new Map();
+function addLocalCovers() {
+  for (const track of window.localCovers || []) {
+    const base = catalog.songs.find(s => s.id === track.sourceId) || versionsBySong.get(track.sourceId)?.find(s=>s.id===track.sourceId);
+    if (!base || (track.slots ?? base.slots) !== track.singers.length || catalog.songs.some(s => s.id === track.id)) continue;
+    const lineup = track.singers.map(member => ({member,costume:members.get(member)?.costumes[0]?.id}));
+    if (!lineup.every(slot => costumes.has(slot.costume))) continue;
+    const item = {...base,...track,default:lineup,
+      url:dataUrl(coverMedia[track.url]),preview:dataUrl(coverMedia[track.preview]),
+      cover:dataUrl(coverMedia[track.cover]),
+      songCostumes:Object.fromEntries(lineup.map(s => [s.member,s.costume]))};
+    localCovers.set(item.id,item);
+    catalog.songs.push(item);
+  }
+}
 function renderCastSize() {
   const box=$("cast-size"), options=versionsBySong.get(song.id);
   box.hidden=!options;
@@ -192,7 +209,10 @@ function fesRoot(item) {return dataUrl("/api/fes/"+(item.key==="882"?"v1":"v2"))
 function fesAudio(item) {return fesRoot(item)+"/"+(item.key==="882"?"song":item.key)+".m4a";}
 async function api(path, options) {
   if(path.startsWith("/api/song/")){
-    const item=fesSongs.get(Number(path.slice(10)));
+    const id=Number(path.slice(10));
+    const cover=localCovers.get(id);
+    if(cover)return {...await api("/api/song/"+cover.sourceId,options),...cover,previousDefault:cover.previousSingers?.map(member=>({member,costume:members.get(member)?.costumes[0]?.id}))};
+    const item=fesSongs.get(id);
     if(item)return item;
   }
   try {
@@ -210,6 +230,8 @@ async function api(path, options) {
 }
 
 async function staticPerformance(songId, lineup, signal, priority, onProgress) {
+  const cover=localCovers.get(songId);
+  if(cover)songId=cover.sourceId;
   const options = {signal, priority};
   onProgress({type: "checking"});
   // The tutorial entry shares the full nine-member song and stage with 10001.
@@ -218,18 +240,26 @@ async function staticPerformance(songId, lineup, signal, priority, onProgress) {
     api("/api/song/" + songId, options),
     api("/api/project/" + songId + ".json", options),
   ]);
+  if(cover?.small) window.arrangeSmall(project,cover,info); else if(cover?.six) await window.arrangeLive103(project,info,options); else if(cover?.id===810003 || cover?.id===810011) window.arrangeLive104(project,cover);
   const steps = lineup.map((slot, index) => ({id: "member", index: index + 1, of: lineup.length, w: 1}));
   onProgress({type: "plan", steps});
+  // The editor still owns the small lineup. Only runtime actors expand.
+  const repeatedModels = project.coverLineup ? new Map() : null;
   async function assignSlot(slot, index) {
     const actor = project.performers.find(item => item.position === info.positions[index]);
     if (!actor) throw new Error(tr("편성을 불러오지 못했습니다."));
+    const umbrellaColor = umbrellaPalette[slot.member] || members.get(slot.member)?.color;
+    actor.umbrellaColor = umbrellaColor;
     if (actor.memberId === slot.member && actor.costumeId === slot.costume && slot.board !== false) return;
     const member = members.get(slot.member);
     const costume = costumes.get(slot.costume);
     if (costume.member !== member.id) throw new Error(tr("편성을 불러오지 못했습니다."));
     const base = costume;
     const key = base.id + (slot.board === false && base.boardOff ? "-off" : "");
-    const model = await api("/api/actor/" + key + ".json", options);
+    const url = "/api/actor/" + key + ".json";
+    if (repeatedModels && !repeatedModels.has(key)) repeatedModels.set(key, api(url, options));
+    // Each path has its own motion binding, even when the costume is shared.
+    const model = repeatedModels ? structuredClone(await repeatedModels.get(key)) : await api(url, options);
     if (model.memberId !== slot.member) throw new Error(tr("편성을 불러오지 못했습니다."));
     if (model.hasu) {
       model.hasu.danceSource = {member: actor.memberId, costume: actor.costumeId};
@@ -238,11 +268,19 @@ async function staticPerformance(songId, lineup, signal, priority, onProgress) {
       model.rig.clips = model.rig.clips.filter(c => c.sourceRole === "facial").concat(actor.dance.clips);
     }
     Object.assign(actor, model);
+    if (/^#[0-9a-f]{6}$/i.test(member.color)) {
+      actor.themeColor = member.color.slice(1).match(/../g).map(hex => parseInt(hex, 16) / 255);
+      actor.themeColor.push(1);
+    }
   }
   await Promise.all(lineup.map(async (slot, index) => {
-    await assignSlot(slot, index);
+    if (project.coverLineup) {
+      await Promise.all(project.coverLineup.map((owner, path) =>
+        owner === index ? assignSlot(slot, path) : undefined));
+    } else await assignSlot(slot, index);
     onProgress({type: "progress", step: "member", index: index + 1, state: "done"});
   }));
+  if(cover)return {...project,name:cover.title,soundtrack:{...project.soundtrack,url:cover.url,offset:0}};
   return project;
 }
 
@@ -556,6 +594,14 @@ const pickerIcons = nearbyImages($("picker-items"), "100px 0px");
 const artwork = new WeakMap();
 // These four cropped originals also occur in older icon bundles.
 const fullBodyIcons = new Set([6011102108,6011102205,6018102201,6024105101]);
+// Link! Like! member palette. SIFAS uses the member catalog's game colors.
+const umbrellaPalette = {
+  101021:"#68be8d",101022:"#ba2636",101023:"#e5a1c3",
+  101031:"#f8b500",101032:"#5383c3",101033:"#e7609e",
+  101041:"#a2d7dd",101042:"#fad764",101043:"#9d8de2",
+  101051:"#1ebecd",101052:"#f08a5d",
+  109007:"#009e60",109012:"#ff9300",109013:"#cfed7d"
+};
 const hasuFaces = new Map([
   [101021, "./faces/Kozue.webp"],
   [101022, "./faces/Tsuzuri.webp"],
@@ -604,6 +650,11 @@ function imageSource(image, src, observer, kind, id) {
 function setCover(image, id, observer) {
   image.hidden = false;
   image.onerror = () => { image.hidden = true; };
+  if (localCovers.has(id)) {
+    artwork.delete(image);
+    image.src=localCovers.get(id).cover;
+    return;
+  }
   if (fesSongs.has(id)) { image.referrerPolicy="no-referrer"; image.src=fesSongs.get(id).cover; return; }
   imageSource(image, dataUrl("/api/cover/" + id), observer,"cover",id);
 }
@@ -623,7 +674,7 @@ function playSongPreview(item) {
   const playback = { id: item.id };
   previewPlayback = playback;
   $("preview-status").textContent = tr("미리듣기 준비 중…");
-  previewAudio.src = fesSongs.has(item.id) ? fesAudio(item) : dataUrl("/api/preview/" + item.id + ".mp3");
+  previewAudio.src = localCovers.get(item.id)?.preview || (fesSongs.has(item.id) ? fesAudio(item) : dataUrl("/api/preview/" + item.id + ".mp3"));
   previewAudio.play().then(() => {
     if (previewPlayback === playback) $("preview-status").textContent = tr("미리듣기 재생 중");
   }).catch((error) => {
@@ -634,6 +685,7 @@ function playSongPreview(item) {
 }
 
 function artistLabel(item) {
+  if(item.artists?.[language])return item.artists[language];
   return item.kind === "solo" && item.singers?.length === 1 && members.has(item.singers[0])
     ? localName(members.get(item.singers[0])) : tr(item.artist);
 }
@@ -693,9 +745,10 @@ function preview(item) {
     .filter(Boolean).join(" · ");
   setCover($("preview-cover"), item.id);
   const stage = $("preview-stage");
-  stage.hidden = !stageIds[item.id];
+  const stageId = stageIds[item.sourceId ?? item.id];
+  stage.hidden = !stageId;
   stage.onerror = () => { stage.hidden = true; };
-  if (!stage.hidden) stage.src = dataUrl("/api/stage/" + stageIds[item.id] + ".jpg");
+  if (!stage.hidden) stage.src = dataUrl("/api/stage/" + stageId + ".jpg");
   for (const card of $("songs").children) {
     card.setAttribute("aria-pressed", String(Number(card.dataset.song) === item.id));
   }
@@ -717,7 +770,9 @@ function renderSongs() {
   const {titleOrder,reverse,groups,kinds,singers}=songFilters;
   $("open-song-filters").classList.toggle("active-filter",!!(groups.size||kinds.size||singers.size||titleOrder||reverse));
   const sortTitles = new Intl.Collator(language, { sensitivity: "base", numeric: true });
-  songs.sort((a, b) => (titleOrder ? 0 : a.group - b.group)
+  // The circular list wraps from Hasunosora to mu's. Keep covers in that gap.
+  const groupRank = item => localCovers.has(item.id) ? 4.5 : item.group;
+  songs.sort((a, b) => (titleOrder ? 0 : groupRank(a) - groupRank(b))
     || sortTitles.compare(localTitle(a), localTitle(b)) || a.id - b.id);
   if(reverse)songs.reverse();
   jackets?.disconnect();
@@ -734,9 +789,10 @@ function renderSongs() {
       card.setAttribute("aria-hidden", "true");
     }
     card.dataset.group = item.group;
+    if (localCovers.has(item.id)) card.dataset.coverSong = "true";
     const cover = document.createElement("span");
     cover.className = "cover";
-    cover.style.setProperty("--cover-accent", ["", "#a67cce", "#527dc0", "#9e5879", "#790218"][item.group]);
+    cover.style.setProperty("--cover-accent", card.dataset.coverSong ? "var(--play-pink)" : ["", "#a67cce", "#527dc0", "#9e5879", "#790218"][item.group]);
     const image = new Image();
     image.alt = "";
     image.loading = "lazy";
@@ -757,7 +813,7 @@ function renderSongs() {
     return card;
   });
   $("songs").replaceChildren(...cards);
-  const focused = songs.find((item) => item.id === previewSong?.id);
+  const focused = songs.find((item) => item.id === (previewSong?.id ?? window.localStartSong));
   preview(focused || songs[0]);
   $("library-status").textContent = songs.length ? tr("{n}곡", {n: songs.length}) : tr("조건에 맞는 곡이 없어요.");
 }
@@ -1631,6 +1687,7 @@ async function start() {
         costumes.set(costume.id, costume);
       }
     }
+    addLocalCovers();
     renderSongs();
     if (previewSong) playSongPreview(previewSong);
   } catch (error) {

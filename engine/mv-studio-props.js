@@ -159,5 +159,103 @@
     };
   }
 
-  global.MVStudioProps = { create };
+  // The generic stage export flattens every prop renderer into the same origin.
+  // Restore its animated socket without parenting meshes across scene records.
+  function handGroup(T, root, spec) {
+    const meshes=[];
+    root.traverse(n=>{if(n.isMesh){meshes.push(n);n.visible=false;}});
+    // The Unity trail shader positions a 100m helper plane procedurally.
+    // Never draw the raw plane as an opaque stage object.
+    for(const mesh of meshes)if(/^trail_u180/.test(mesh.name))mesh.geometry.setDrawRange(0,0);
+    const renderers=meshes.filter(mesh=>!/^trail_u180/.test(mesh.name));
+    const stage=spec.stageProp;
+    let stageRoot,attach;
+    const mask=spec.panelMask && new T.TextureLoader().load(spec.panelMask);
+    if(mask)mask.flipY=false;
+    const parts=spec.parts.map((p,index)=>{
+      // GLTFLoader resolves child nodes asynchronously, so traversal order
+      // differs from the serialized renderer indices for mixed mesh groups.
+      const mesh=renderers[index],pos=mesh.geometry.attributes.position;
+      mesh.frustumCulled=false;
+      mesh.matrixAutoUpdate=false;
+      mesh.material=mesh.material.clone();
+      mesh.material.side=T.DoubleSide;
+      if(p.color)mesh.material.color.setRGB(...p.color);
+      if(mask){
+        mesh.material.onBeforeCompile=shader=>{
+          shader.uniforms.panelMask={value:mask};
+          shader.vertexShader='varying vec2 panelUV;\n'+shader.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\npanelUV=uv;');
+          shader.fragmentShader='varying vec2 panelUV; uniform sampler2D panelMask;\n'+shader.fragmentShader.replace(
+            '#include <map_fragment>',
+            'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.),smoothstep(.1,.55,texture2D(panelMask,panelUV).r));\n#include <map_fragment>');
+        };
+      }
+      return {p,mesh,pos,base:pos.array.slice(),last:NaN};
+    });
+    const inv=new T.Matrix4(),relative=new T.Matrix4();
+    const point=new T.Vector3(),scale=new T.Vector3(),rot=new T.Quaternion();
+    return (records,actors,time)=>{
+      root.updateWorldMatrix(true,false);
+      inv.copy(root.matrixWorld).invert();
+      if(stage){
+        if(!stageRoot){
+          for(const rec of records){
+            stageRoot=rec.root.getObjectByName(stage.name);
+            if(stageRoot)break;
+          }
+          attach=stageRoot?.getObjectByName('Attach_01');
+        }
+        const span=stage.active.find(([a,b])=>time>=a&&time<b);
+        if(stageRoot)stageRoot.visible=!!span;
+        if(span&&attach&&stage.curves){
+          const [x,y,z,a,b,c]=stage.curves.map(curve=>sample(curve,time-span[0]));
+          attach.position.set(-x,y,z);
+          attach.rotation.set(a*radians,-b*radians,-c*radians,'ZXY');
+          attach.updateMatrix();
+        }
+      }
+      for(const item of parts){
+        const {p,mesh,pos,base}=item;
+        const actor=records.find(a=>a.group===actors&&a.position===p.slot);
+        if(item.actor!==actor){
+          item.actor=actor;
+          if(mask&&actor?.umbrellaColor)mesh.material.color.set(actor.umbrellaColor).convertSRGBToLinear();
+          else if(mask&&actor?.themeColor)mesh.material.color.setRGB(...actor.themeColor.slice(0,3)).convertSRGBToLinear();
+          item.socket=actor&&findNode(actor,p.path,true);
+          item.hand=actor?.hasuRig?.propHand?.(p.path.includes('/LeftHand/')?'Left':'Right');
+          if(item.hand)item.offset=item.hand.sourceInverse.clone().multiply(item.hand.targetRest).invert();
+        }
+        const socket=item.socket;
+        mesh.visible=!!socket&&actor.root.visible&&(!p.active?.length||p.active.some(([a,b])=>time>=a&&time<b));
+        if(!mesh.visible)continue;
+        socket.updateWorldMatrix(true,false);
+        if(item.hand){
+          // Keep the native grip relative to the final retargeted wrist,
+          // including cover choreography and height corrections.
+          const {from,to}=item.hand;
+          relative.copy(from.matrixWorld).invert().multiply(socket.matrixWorld);
+          from.matrixWorld.decompose(point,rot,scale);
+          to.getWorldPosition(point);
+          to.getWorldQuaternion(rot).multiply(item.offset);
+          mesh.matrix.compose(point,rot,scale).multiply(relative).premultiply(inv);
+        }else mesh.matrix.multiplyMatrices(inv,socket.matrixWorld);
+        mesh.matrixWorldNeedsUpdate=true;
+        if(!p.curve)continue;
+        const weight=sample(p.curve,time);
+        if(weight===item.last)continue;
+        item.last=weight;
+        if(spec.delta){
+          for(let i=0;i<base.length;i++)pos.array[i]=base[i]+weight*spec.delta[i];
+        }else if(spec.angles){
+          for(let i=0;i<pos.count;i++){
+            const theta=Math.min(spec.angles[i],Math.max(0,weight))*radians;
+            const c=Math.cos(theta),s=Math.sin(theta),j=3*i;
+            pos.setXYZ(i,c*base[j]-s*base[j+2],base[j+1],s*base[j]+c*base[j+2]);
+          }
+        }
+        pos.needsUpdate=true;
+      }
+    };
+  }
+  global.MVStudioProps = { create, handGroup };
 })(window);
