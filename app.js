@@ -1641,12 +1641,61 @@ document.addEventListener("visibilitychange", () => {
   scene?.setVisible(!document.hidden && !$("watch").hidden);
 });
 
+// Match song uniforms by their catalog names, not the display locale.
+// Keep English labels intact for the existing bulk-set keys and picker search.
+const nativeSongIds = new Map([["Bokura no LIVE Kimi to no LIFE", 10008],
+  ["Snow Halation", 10011],
+  ["Bokura wa Ima no Naka de", 10016],
+  ["Mogyutto \"Love\" de Sekkinchu!", 10021],
+  ["Yume no Tobira", 10062],
+  ["Bokutachi wa Hitotsu no Hikari", 10089],
+  ["Kimino Kokorowa Kagayaiterukai?", 11001],
+  ["Aozora Jumping Heart", 11002],
+  ["Mirai no Bokura wa Shitteru yo", 11007],
+  ["Koini Naritai AQUARIUM", 11009],
+  ["Mijuku DREAMER", 11025],
+  ["Jingle Bells ga Tomaranai", 11030],
+  ["Kimi no Hitomi o Meguru Boken", 11054],
+  ["MY Mai☆TONIGHT", 11057],
+  ["MITAIKEN HORIZON", 11079],
+  ["Yume e no Ippo", 12002],
+  ["Anata no Risou no Heroine", 12004],
+  ["Meccha Going!!", 12006],
+  ["Nemureru Mori ni Ikitai na", 12007],
+  ["Dokipipo☆Emotion", 12010],
+  ["Say Good-Bye Namida", 12021],
+  ["Yagate Hitotsu no Monogatari", 12023],
+  ["Tanoshii no Tensai", 12025],
+  ["Marchen Star", 12026],
+  ["Aion no Uta", 12028],
+  ["Ketsui no Hikari", 12030],
+  ["Aoi Canaria", 12038],
+  ["Ye Mingzhu", 12055],
+  ["Nijiiro Passions!", 12057],
+  ["L! L! L! (Love the Life We Live)　", 12074],
+  ["Eien no Isshun", 12097],
+  ["Mirai Harmony", 12098],
+  ["MIRACLE STAY TUNE!", 12121]]);
+function localizeSongOutfits(catalog) {
+  const songs = new Map(catalog.songs.map(song => [song.id, song]));
+  for (const member of catalog.members) {
+    if (![1,2,3].includes(member.group)) continue;
+    for (const outfit of member.costumes) {
+      const suffix = outfit.name.endsWith(" " + member.name) ? " " + member.name : "";
+      const base = outfit.name.slice(0, outfit.name.length - suffix.length);
+      const title = songs.get(nativeSongIds.get(base))?.titles?.ko;
+      if (title) outfit.names = {...outfit.names, ko:title + suffix};
+    }
+  }
+}
+
 async function start() {
   localizeInterface();
   syncControls();
   $("library-status").textContent = tr("곡 목록을 불러오는 중…");
   try {
     catalog = await api("/api/catalog");
+    localizeSongOutfits(catalog);
     // The archived catalog predates the two winter uniform exports.
     for (const [id, suit, name, ja, en, color] of [
       [109012,4001901201,"킨조 마이카","錦上 マイカ","Maika Kinjo","#f283a3"],
