@@ -147,17 +147,52 @@
       if (!sets.has(key)) sets.set(key,new Map());
       sets.get(key).set(c.member,c);
     }
-    const select = make("select");
-    select.setAttribute("aria-label",$("sets").textContent);
-    select.add(new Option(t("곡 전용 의상","楽曲衣装","Song outfits"),"song"));
-    select.add(new Option(t("기본 의상","初期衣装","Default outfits"),"base"));
-    const options = [];
+    const choices = make("div"), search = make("input");
+    choices.className="set-choices";
+    choices.setAttribute("role","group");
+    choices.setAttribute("aria-label",$("sets").textContent);
+    search.type="search";
+    search.placeholder=t("의상 이름 검색","衣装名で検索","Search outfits");
+    search.setAttribute("aria-label",search.placeholder);
+    const observer=nearbyImages(choices,"80px 0px");
+    dialog.addEventListener("close",()=>observer?.disconnect(),{once:true});
+    const options=[];
     for (const [key,group] of sets) {
-      if (group.size < 2 || !draft.some(slot=>group.has(slot.member))) continue;
-      const c = group.values().next().value;
-      options.push(new Option(localName(c)+" ("+group.size+")",key));
+      if (group.size < 2) continue;
+      const sample=draft.map(slot=>group.get(slot.member)).find(Boolean);
+      if(sample) options.push({key,name:localName(sample),sample,count:group.size});
     }
-    options.sort((a,b)=>a.text.localeCompare(b.text,language)).forEach(o=>select.add(o));
+    options.sort((a,b)=>a.name.localeCompare(b.name,language));
+    const base=draft.map(s=>members.get(s.member).costumes[0]);
+    const special=draft.map(s=>costumes.get(song.songCostumes?.[s.member])).find(Boolean)
+      || costumes.get(song.default[0]?.costume) || base[0];
+    options.unshift({key:"song",name:t("곡 전용 의상","楽曲衣装","Song outfits"),sample:special},
+      {key:"base",name:t("기본 의상","初期衣装","Default outfits"),sample:base[0]});
+    let selected=options[0], active;
+    const cards=options.map(option=>{
+      const tile=button("",()=>{
+        active.setAttribute("aria-pressed","false");
+        active=tile;
+        selected=option;
+        tile.setAttribute("aria-pressed","true");
+        update();
+      });
+      if(option===selected)active=tile;
+      tile.setAttribute("aria-pressed",String(option===selected));
+      tile.append(iconImage("costume",option.sample,observer),
+        make("span",option.name+(option.count?" ("+option.count+")":"")));
+      return tile;
+    });
+    const empty=make("p",t("검색 결과가 없습니다.","該当する衣装がありません。","No outfits found."));
+    empty.hidden=true;
+    choices.append(...cards,empty);
+    search.oninput=()=>{
+      const query=search.value.trim().normalize("NFKC").toLowerCase();
+      cards.forEach((tile,i)=>tile.hidden=!options[i].name.normalize("NFKC").toLowerCase().includes(query));
+      empty.hidden=cards.some(tile=>!tile.hidden);
+      choices.scrollTop=0;
+    };
+    const selectedName=make("strong");
     const grid = make("div"), summary = make("p");
     grid.className = "batch-grid";
     const enabled = draft.map(()=>true);
@@ -167,8 +202,9 @@
     });
     let plan;
     function update() {
-      const pool = new Map(sets.get(select.value));
-      if (select.value === "song") {
+      selectedName.textContent=selected.name;
+      const pool = new Map(sets.get(selected.key));
+      if (selected.key === "song") {
         for (const slot of song.default) {
           const c = costumes.get(song.songCostumes?.[slot.member] ?? slot.costume);
           if (c && !c.source) pool.set(c.member,c);
@@ -176,8 +212,8 @@
       }
       const chosen = draft.map(({member},i)=>{
         if (!enabled[i]) return;
-        if (select.value === "base") return members.get(member).costumes[0];
-        if (select.value === "song" && costumes.get(song.songCostumes?.[member])?.member === member) {
+        if (selected.key === "base") return members.get(member).costumes[0];
+        if (selected.key === "song" && costumes.get(song.songCostumes?.[member])?.member === member) {
           pool.delete(member);
           return costumes.get(song.songCostumes[member]);
         }
@@ -201,12 +237,17 @@
         const c = costumes.get(slot.costume);
         tile.setAttribute("aria-pressed",String(enabled[i]));
         tile.append(iconImage("costume",c),make("strong",localName(members.get(slot.member))),
-          make("small",chosen[i] ? "↳ "+localName(members.get(c.member)) : t("유지","維持","Keep")));
+          make("small",chosen[i] ? t("변경","変更","Apply") : t("유지","維持","Keep")));
         return tile;
       }));
     }
-    select.onchange = update;
-    content.append(select,summary,grid,apply);
+    const layout=make("div"),list=make("div"),detail=make("div");
+    layout.className="set-layout";
+    list.append(search,choices);
+    detail.append(selectedName,summary,grid,apply);
+    layout.append(list,detail);
+    content.append(layout);
+    dialog.scrollTop=0;
     update();
   };
   const key = "llsfas-teams-v1";
