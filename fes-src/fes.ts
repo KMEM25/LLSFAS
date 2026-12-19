@@ -99,6 +99,9 @@ function nativePose(rig,fast) {
  const springs=useSprings?adapter.guestSprings(T,rig.model,legs.get('Hips').to):null;
  const seated=springs?adapter.lowerBody(T,rig.model,legs,true,true,false,springs):legacy?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true,true):rig.cloth?null:fitted?window.HasunosoraRig.lowerBody(T,rig.model,legs,true,true):seatedHem(rig.model);
  const skirt=springs||rig.cloth||legacy?null:skirtPose(rig), release=rig.release, toes=[];
+ if(springs && seated){
+   rig.solveVisibleHem=(stagger)=>{if(Number.isFinite(rig.hemTime))seated(rig.hemTime,stagger)};
+ }
  const model=rig.model, local=new T.Vector3(), rest=new T.Vector3();
  model.traverse(n=>{if(n.isBone && /_[LR]ToeBase$/.test(n.name))toes.push(n)});
  let moved=false;
@@ -119,7 +122,12 @@ function nativePose(rig,fast) {
      }
    }
    skirt?.();
-   seated?.(time);
+   // Springs carry state through cuts, but hem contact is solved from the
+   // current pose. Defer only that stateless part until the camera is known.
+   if(springs){
+     springs.step(time);
+     rig.hemTime=time;
+   }else seated?.(time);
  };
 }
 // Recorded joint tracks can omit the skirt chains. Swing their roots in
@@ -232,8 +240,47 @@ function contactMask(){
  return shadowUrl=canvas.toDataURL();
 }
 
+// Projected light patterns can require separate vertex programs for every
+// morph target count. Queue them on the real HDR target before the first cue.
+// Reuse geometry and skeletons without attaching overlays or advancing time.
+function prepareProjectors(stage,timeline,loading=false) {
+ if(stage.projectorsReady)return;
+ const fx=stage.effects?.data.get(timeline);
+ if(!stage.gobos || !fx || fx instanceof Promise)return;
+ if(!fx.projectors?.length){stage.projectorsReady=true;return}
+ const renderer=stage.renderer,previous=renderer.getRenderTarget();
+ const group=new T.Group();
+ for(const mesh of stage.memberMeshes()){
+   const proxy=mesh.isSkinnedMesh ? new T.SkinnedMesh(mesh.geometry,stage.gobos.material) :
+     new T.Mesh(mesh.geometry,stage.gobos.material);
+   if(mesh.isSkinnedMesh)proxy.skeleton=mesh.skeleton;
+   group.add(proxy);
+ }
+ if(!group.children.length)return;
+ try{
+   if(stage.bloomPass)renderer.setRenderTarget(stage.bloomPass.source);
+   const start=renderer.info.programs.length;
+   renderer.compile(group,stage.camera,stage.scene);
+   // Three defers link validation to the first uniform lookup.
+   if(loading)for(let i=start;i<renderer.info.programs.length;i++)renderer.info.programs[i].getUniforms();
+   stage.projectorsReady=true;
+ }finally{renderer.setRenderTarget(previous)}
+}
+
+// Without float colour attachments the scene is drawn directly to the
+// canvas. Preserve native canvas AA on those devices.
+let floatTargets;
+function canComposite(){
+ if(floatTargets!==undefined)return floatTargets;
+ const gl=document.createElement('canvas').getContext('webgl2',{antialias:false});
+ floatTargets=!!(gl && (gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float')));
+ gl?.getExtension('WEBGL_lose_context')?.loseContext();
+ return floatTargets;
+}
+
 export function create(container,root,item) {
  let stage,store,start,time=0,visible=false,playing=false,frame,observer,serial=0;
+ const mobileCast=matchMedia('(pointer: coarse)').matches && item.singers.length>=8;
  const base=root+'/'+item.date;
  // Phase heavy mesh cloth only for distant actors under sustained load.
  // Keep face, skeleton, lighting and camera at display rate. Never defer a seek.
@@ -254,9 +301,12 @@ export function create(container,root,item) {
        if(dt>target*1.35)slow++;
        if(++frames===45){defer=slow>(defer?4:12);frames=slow=0}
      }
+     if(stage.dmxRender)stage.dmxRender.mobileDepth=mobileCast;
      stage.deferCloth=defer;
      stage.clothPhase=1-(stage.clothPhase||0);
      stage.update(t);
+     if(playing && !stage.projectorsReady && stage.effects)
+       prepareProjectors(stage,stage.index.timelines[0].timeline);
      if(playing&&visible)window.mvDisplay.drawn();
    }
  }
@@ -270,7 +320,7 @@ export function create(container,root,item) {
  function resize(){
    if(!stage)return;
    const scale=window.mvDisplay.ratio(container.clientHeight,true)/Math.min(window.devicePixelRatio,2);
-   if(stage.resolution===scale)stage.resize();
+   if(stage.resolution===scale){if(!stage.resizingForFrame)stage.resize()}
    else stage.setResolution(scale);
  }
  return {
@@ -309,6 +359,7 @@ export function create(container,root,item) {
      for(const m of index.members)m.footShadow??=[];
      start=index.timelines[0].start;
      store=new ChunkStore(base,index);store.prefetch(start);
+     index.singleComposite=mobileCast && ["502","720"].includes(item.key) && ["3d_stage_30","3d_stage_39"].includes(index.stage) && canComposite();
      stage=new LiveStage(container,store,index,root,base);stage.loader.register(window.HasunosoraRig.restoreEyeHighlight);stage.playback.playing=playing;stage.useAstc=false;stage.useSwingBones=supportsSprings;stage.cullMembers=true;
      if(!stage.textureCap && index.members.length>=5)stage.textureCap=1024;
      if(item.changes || (index.members.length>=9 && (stage.lowMemory || matchMedia("(pointer: coarse)").matches)))stage.textureCap=512;
@@ -330,6 +381,15 @@ export function create(container,root,item) {
      stage.skipDonorCloth=substitutes.size===index.members.length;
      const clothPhases=new Map(index.members.map((m,i)=>[m.characterId,i%2]));
      stage.onRig=(cid,rig,fast)=>{
+       // Skip the renderer's recursive walk for hidden native rigs only.
+       // Pose sampling still updates any transforms it reads explicitly.
+       if(fast && !substitutes.has(cid)){
+         const root=rig.model,update=root.updateMatrixWorld;
+         window.HasunosoraRig.hideTransformBranches?.(root);
+         root.updateMatrixWorld=function(force){
+           if(this.visible || !rig.solveVisibleHem)update.call(this,force);
+         };
+       }
        rig.clothPhase=clothPhases.get(cid);
        // Tsuzuri's March 2024 GLB has an extra Model offset above the
        // humanoid root. The motion solver already supplies world-space hips.
@@ -365,7 +425,10 @@ export function create(container,root,item) {
        if(performance.now()>end)throw Error('Fes stage load timeout');
        await new Promise(resolve=>setTimeout(resolve,120));
      }
-     idle();
+     if(run===serial){
+       prepareProjectors(stage,timeline,true);
+       idle();
+     }
    },
    diagnostics(){return stage?.diagnostics()}
  }

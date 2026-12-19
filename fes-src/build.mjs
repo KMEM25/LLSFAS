@@ -6,6 +6,27 @@ const reader=resolve(process.argv[2]);
 const {build}=await import(pathToFileURL(resolve(reader,'node_modules/esbuild/lib/main.js')));
 import {readFileSync} from "node:fs";
 await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true,minify:true,format:"esm",outfile:"engine/fes.js",define:{"import.meta.env":"{}"},banner:{js:"// Fes x LIVE playback based on Hasu Web Reader (LiveStage and motion)."},plugins:[{name:"catalog",setup(b){
+ // The decal vertex program uses the original bounding geometry. The lens
+ // quad rotates around its centre, so its circumscribed sphere stays valid.
+ // Leave the deformed beam meshes alone. Face layers share the face surface
+ // and don't need to submit their own triangles to the depth-only pass.
+ b.onLoad({filter:/[\\/]live[\\/]dmxRender\.ts$/},({path})=>{
+   const src=readFileSync(path,"utf8")
+     // A lens flare is a single camera-facing plane. No second backface draw.
+     .replace('name: "dmx-flare",', 'name: "dmx-flare", forceSinglePass:true,')
+     .replace('part.mesh.frustumCulled = false;', 'part.mesh.frustumCulled = part === b.flare || part === b.gobo;')
+     .replace('!o.userData.toonOutlineOf) o.layers.enable(OCCLUDER_LAYER);',
+       '!o.userData.toonOutlineOf && !/^(Eye(_[12]|Lens|Shadow)|Brow)$/.test(o.name)) o.layers.enable(OCCLUDER_LAYER);')
+     // Only the auxiliary occlusion buffers use fewer pixels on high-DPR
+     // phones. Projected samples still use the full viewport coordinates.
+     .replace('const w = Math.max(1, Math.floor(viewport.z * pr)), h = Math.max(1, Math.floor(viewport.w * pr));',`
+       const vw = Math.max(1, Math.floor(viewport.z * pr)), vh = Math.max(1, Math.floor(viewport.w * pr));
+       const scale = this.mobileDepth && pr>1.35 ? .75 : 1;
+       const w = Math.ceil(vw*scale), h = Math.ceil(vh*scale);`)
+     .replace('Math.floor(viewport.y * pr), w, h);','Math.floor(viewport.y * pr), vw, vh);');
+   if(!src.includes('vw, vh);') || !src.includes("part === b.flare"))throw Error("DMX integration");
+   return {loader:"ts",contents:src};
+ });
  // Some mobile HDR targets expose no usable 2x MSAA. Resolve high-contrast
  // diagonals in the existing composite, with no extra pass or colour buffer.
  b.onLoad({filter:/[\\/]live[\\/]bloom\.ts$/},({path})=>{
@@ -77,6 +98,9 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  }));
  b.onResolve({filter:/^studio-lighting$/},()=>({path:resolve('fes-src/lighting.ts')}));
  b.onLoad({filter:/LiveStage\.ts$/},({path})=>({loader:"ts",contents:'import {stageData} from "studio-lighting";\n'+readFileSync(path,"utf8").replaceAll("\r\n","\n")
+ // On the two large HDR stages the canvas receives only the composite
+ // quad. Keep MSAA on the scene, not a second time on its fullscreen copy.
+ .replace('alpha: false, depth: true, antialias: true,','alpha: false, depth: true, antialias: !index.singleComposite,')
  .replace('createCostumeCloth(model, outfitCloth)', 'window.HasunosoraRig.protectCloth(model,createCostumeCloth(model,outfitCloth),outfitCloth.costume)')
  .replace('`${assetBase}/${CROSS_SHADOW_TEXTURE}`','this.index.shadowUrl')
  .replace('fetchCostumeClothJson(`${this.assetBase}/cloth/${costume}_cloth.json`)','window.HasunosoraRig.clothData(costume)')
@@ -128,6 +152,23 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
  // Only reflective materials need per-mesh bounds to pick a light probe.
  .replace('unityProbe ?? probeFor(probes, bounds(mesh), sky)', 'unityProbe ?? (srcs.some(s=>readsProbe(s)) ? probeFor(probes, bounds(mesh), sky) : undefined)')
  .replace('if (!this.disposed && this.time) this.render();','if (!this.disposed && this.time && !this.resizingForFrame) this.render();')
+ // Pad posed joints for hair and accessories, including the existing prop bounds.
+ .replace('if (h.visible && local) m.bounds.union(TMP_SPHERE.copy(local).applyMatrix4(TMP_MAT.multiplyMatrices(model.matrixWorld, h.matrix)));',`
+      if (h.visible && local) {
+        TMP_SPHERE.copy(local).applyMatrix4(TMP_MAT.multiplyMatrices(model.matrixWorld,h.matrix));
+        m.bounds.union(TMP_SPHERE);
+        if (rig.viewBox) rig.viewBox.union(TMP_SPHERE.getBoundingBox(TMP_BOX));
+      }`)
+ .replace('TMP_BOX.getBoundingSphere(m.bounds);',`$&
+    if (rig.solveVisibleHem) (rig.viewBox ??= new THREE.Box3()).copy(TMP_BOX).expandByScalar(MEMBER_MARGIN);`)
+ .replace('TMP_FRUSTUM.intersectsSphere(m.bounds);',`(TMP_FRUSTUM.intersectsSphere(m.bounds) &&
+      (!m.active.viewBox || TMP_FRUSTUM.intersectsBox(m.active.viewBox)));`)
+ .replace('model.visible = seen;',`$&
+      if (seen && m.active.solveVisibleHem) {
+        const stagger = this.deferCloth && m.active.clothPhase === this.clothPhase &&
+          cam.position.distanceToSquared(m.hips) > 12;
+        m.active.solveVisibleHem(stagger);
+      }`)
  .replace('rig.model = model;', 'rig.model = model; this.onRig?.(m.cid,rig,this.useSwingBones?.(av,outfitOf(costume)));')
  .replace('bone.matrixWorld.decompose(_pos, _quat, _scale);','$&rig.sifas?.place(boneName,_pos,_quat,record?.label,holder.children[0]?.children[0]);')
  .replace('this.placeItems(m, rig, t, shown);','$&rig.finishGrip?.(t);')
@@ -161,7 +202,7 @@ await build({entryPoints:["fes-src/fes.ts"],alias:{"@reader":reader},bundle:true
 
 // Reader updates must not silently disconnect the non-broadcast camera path.
 const compiled=readFileSync("engine/fes.js","utf8");
-for(const hook of ["autoCamera","hasAudienceTracks","hasCrowd","hasScreens"]){
+for(const hook of ["autoCamera","hasAudienceTracks","hasCrowd","hasScreens","solveVisibleHem","viewBox"]){
  if(compiled.split(hook).length-1 < (hook==="autoCamera"?4:2))
    throw Error("Missing LiveStage integration: "+hook);
 }

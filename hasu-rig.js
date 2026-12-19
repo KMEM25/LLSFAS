@@ -753,6 +753,10 @@
       mesh.geometry.setAttribute("position",attr);
       const fitted=verts.every(v=>v.depth<.16 || v.radius<.245);
       for(const v of verts)v.w*=fitted?T.MathUtils.smoothstep(v.depth,-.045,.065):T.MathUtils.smoothstep(v.depth,0,.14);
+      if(springs)for(const v of verts){
+        v.fallWeight=v.w*T.MathUtils.smoothstep(v.facing,-.35,.18)*T.MathUtils.smoothstep(v.depth,.04,.23);
+        v.springWeight=v.w*v.thigh*v.thigh;
+      }
       if(fitted)for(const v of verts){
         v.frontW=T.MathUtils.smoothstep(v.facing,-.8,.35);
         v.backW=T.MathUtils.smoothstep(-v.facing,-.8,.35);
@@ -779,17 +783,16 @@
     const v=V(),delta=V(),offset=V(),tmp=V();
     // The final drape and knee rotations can reintroduce contact. Push
     // overlapping vertices out along the local surface of the moving leg.
-    function settlePanel(vert,bend){
-      const {a,b,f,radial,thigh,w,depth,facing}=vert,h=springs.hem;
-      v.addScaledVector(radial,w*thigh*thigh*(h[a].amount*(1-f)+h[b].amount*f));
+    let fold=0;
+    function settlePanel(vert){
+      const {a,b,f,radial,depth,facing}=vert,h=springs.hem;
+      v.addScaledVector(radial,vert.springWeight*(h[a].amount*(1-f)+h[b].amount*f));
       // When the knee folds, the front pleats can overshoot the thigh.
       // Let them drop only as far as the nearest leg surface permits.
       if(depth<.04 || facing<-.35)return;
       const rise=depth-tmp.subVectors(v,center).dot(gravity);
       if(rise<=.033)return;
-      const fold=T.MathUtils.smoothstep(bend,.45,1.25);
-      let fall=Math.min(.09,(rise-.033)*(.55-.28*fold))*w*
-        T.MathUtils.smoothstep(facing,-.35,.18)*T.MathUtils.smoothstep(depth,.04,.23);
+      let fall=Math.min(.09,(rise-.033)*(.55-.28*fold))*vert.fallWeight;
       for(const cap of capsules){
         tmp.subVectors(v,cap.a);
         tmp.addScaledVector(cap.dir,-T.MathUtils.clamp(tmp.dot(cap.dir)*cap.inv,0,1));
@@ -836,7 +839,7 @@
       {a:d.pivot,b:V(),node:d.knee.to,dir:V(),radius:.078},
       {a:V(),b:V(),node:d.foot.to,dir:V(),radius:.057}
     ]);
-    return time=>{
+    return (time,stagger=false)=>{
       if(!simulated && !springs)sway(time);
       if(toes[0].from!==toes[0].to){
       // Preserve the source jump, but do not transfer a buried toe to the guest rig.
@@ -848,7 +851,7 @@
       springs?.step(time);
       if(!panels.length)return;
       if(!legacy && window.mvDisplay?.light() && time>=lastCloth && time-lastCloth<.032 && time!==lastCloth)return;
-      lastCloth=time;
+      const elapsed=time-lastCloth;
       hip.updateWorldMatrix(true,false);
       inverse.copy(hip.matrixWorld).invert();
       for(const d of drivers){
@@ -856,6 +859,12 @@
         point(d.foot.to,d.shin).sub(d.pivot).sub(d.ankle).sub(d.move);
       }
       gravity.set(0,-1,0).transformDirection(inverse);
+      // Only reuse a distant hem for one frame of sub-centimetre leg motion.
+      // The next solve compares against the last uploaded pose, including after a cut.
+      if(stagger && solved && elapsed>0 && elapsed<.059 && gravity.distanceToSquared(lastGravity)<.0004 &&
+        drivers.every((d,i)=>d.move.distanceToSquared(lastLegs[i].move)<.000081 &&
+          d.shin.distanceToSquared(lastLegs[i].shin)<.000081))return;
+      lastCloth=time;
       if(!springs && solved && gravity.distanceToSquared(lastGravity)<1e-6 && drivers.every((d,i)=>d.move.distanceToSquared(lastLegs[i].move)<toleranceSq &&
           d.shin.distanceToSquared(lastLegs[i].shin)<toleranceSq))return;
       drivers.forEach((d,i)=>{lastLegs[i].move.copy(d.move);lastLegs[i].shin.copy(d.shin)});
@@ -901,6 +910,7 @@
       const drape=(1-T.MathUtils.smoothstep(elevation,.58,1.04))*
         T.MathUtils.smoothstep(gravity.dot(front),.06,.36);
 
+      fold=T.MathUtils.smoothstep(bend,.45,1.25);
       const contact=T.MathUtils.smoothstep(bend-clearance,0,.18);
       const mix=contact*T.MathUtils.smoothstep(bend,.35,.95);
       const doubleBend=T.MathUtils.smoothstep(Math.min(capsules[0].forward,capsules[2].forward),.17,.30);
@@ -956,7 +966,7 @@
                 .addScaledVector(down,(depth+.04)*(cs-1)-z*sn);
               v.lerp(tmp,drape*pleats[j+7]);
             }
-            if(springs)settlePanel(verts[index],bend);
+            if(springs)settlePanel(verts[index]);
             if(legacy || springs)clearLegs(radial);
             v.applyMatrix4(back);
             attr.setXYZ(i,v.x,v.y,v.z);
@@ -1092,7 +1102,7 @@
             v.lerp(tmp,T.MathUtils.smoothstep(depth,-.03,.055)*T.MathUtils.smoothstep(bend,.5,1.1)*
               T.MathUtils.smoothstep(facing,-.62,.03));
           }
-          if(springs)settlePanel(verts[index],bend);
+          if(springs)settlePanel(verts[index]);
           if(legacy || springs)clearLegs(radial);
           v.applyMatrix4(back);
           attr.setXYZ(i,v.x,v.y,v.z);
@@ -1345,5 +1355,5 @@
     } };
   }
 
-  window.HasunosoraRig = { guestSprings, preparePalette, create, load, restoreEyeHighlight, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
+  window.HasunosoraRig = { hideTransformBranches, guestSprings, preparePalette, create, load, restoreEyeHighlight, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
 })();

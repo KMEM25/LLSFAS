@@ -143,7 +143,7 @@ const fesCatalog = {"songs":[{"id":3030616,"key":"616","title":"Runway","titles"
 {"member":101033,"costume":6024103308},
 {"member":101041,"costume":6024104104},
 {"member":101042,"costume":6024104203},
-{"member":101043,"costume":6024104303}],"songCostumes":{"101021":6024102109,"101022":6024102206,"101023":6024102308,"101031":6024103107,"101032":6024103208,"101033":6024103308,"101041":6024104104,"101042":6024104203,"101043":6024104303},"duration":340.935,"cover":"https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/24/82/0f/24820f09-bbbd-c53a-c07e-d45d0b53ac4f/4540774246595.png/400x400bb.jpg","date":"fes-20250126","cam":false,"dmx":false},
+{"member":101043,"costume":6024104303}],"songCostumes":{"101021":6024102109,"101022":6024102206,"101023":6024102308,"101031":6024103107,"101032":6024103208,"101033":6024103308,"101041":6024104104,"101042":6024104203,"101043":6024104303},"duration":272,"cover":"https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/24/82/0f/24820f09-bbbd-c53a-c07e-d45d0b53ac4f/4540774246595.png/400x400bb.jpg","date":"fes-20250126","cam":false,"dmx":false},
 {"id":3030715,"key":"715","title":"KEY of Like!","titles":{"ja":"KEY of Like!","en":"KEY of Like!","ko":"KEY of Like!"},"artist":"Hasunosora · 2025.01.26","group":4,"kind":"group","slots":9,"singers":[101021,101022,101023,101031,101032,101033,101041,101042,101043],"center":[false,false,false,false,false,false,false,false,false],"default":[{"member":101021,"costume":6001102102},
 {"member":101022,"costume":6001102201},
 {"member":101023,"costume":6001102301},
