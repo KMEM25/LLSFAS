@@ -345,6 +345,8 @@ body:has(#song-view:not([hidden]) #lineup-panel:not([hidden])) {
 #songs .song-card[data-group="4"] .song-meta {color:white;text-shadow:0 1px 3px #540012,0 0 4px #540012}
 #songs .song-card[data-group="4"] .song-meta span {color:#fff3f5}
 #songs .song-card[data-cover-song] {--stripe:var(--play-pink);--tint:var(--play-highlight)}
+#songs .song-card[data-cover-song] .song-meta {color:#000;text-shadow:0 0 3px white,1px 1px white,-1px -1px white}
+#songs .song-card[data-cover-song] .song-meta span {color:inherit}
 
 #cast-size:not([hidden]) {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;color:#49415e;font-size:14px}
 #cast-size strong {margin-right:6px}
