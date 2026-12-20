@@ -26,7 +26,8 @@
   }
   #open-closet {flex:none;display:flex;align-items:center;justify-content:center;gap:6px;color:#384674;font-weight:700;border:1px solid #b7c8e4;box-shadow:0 2px #b2bed4;background:linear-gradient(145deg,#fff 62%,#eaf0ff 62%);border-radius:6px}
   #open-closet svg{width:20px;height:20px}
-  #closet {--accent:#ed5980;position:fixed;inset:0;margin:0;width:100%;max-width:none;height:100dvh;max-height:none;border:0;padding:0;background:radial-gradient(ellipse at 41% 46%,#fff 18%,#e8f2ff 65%,#dddff6);color:#25345f;overflow:hidden}
+  html:has(#closet[open]),html:has(#closet[open]) body,#closet::backdrop{background:#e8f2ff;overscroll-behavior:none}
+  #closet {--accent:#ed5980;position:fixed;inset:0;margin:0;width:auto;max-width:none;height:auto;max-height:none;border:0;padding:0;background:#e8f2ff radial-gradient(ellipse at 41% 46%,#fff 18%,#e8f2ff 65%,#dddff6);color:#25345f;overflow:hidden}
   #closet[open]{display:grid;grid-template-columns:minmax(0,1fr) clamp(226px,27vw,370px);grid-template-rows:minmax(0,1fr);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
   #closet.portrait[open]{grid-template-columns:100%;grid-template-rows:minmax(0,1fr) auto}
   #closet-view {position:relative;overflow:hidden;min-height:0;background:radial-gradient(ellipse 23% 3% at 50% 92%,#6a799c33,transparent)}
@@ -214,15 +215,22 @@
     modal.classList.toggle("portrait",portrait);
     $("closet-direction").textContent=portrait?tx('가로 화면','横画面','Landscape'):tx('세로 화면','縦画面','Portrait');
   }
+  const viewport=document.querySelector('meta[name="viewport"]');
+  const theme=document.querySelector('meta[name="theme-color"]');
+  let previousViewport,previousTheme,opening=false;
+  async function enterFull(){
+    if(document.fullscreenElement || !document.documentElement.requestFullscreen)return;
+    try{
+      await document.documentElement.requestFullscreen({navigationUI:"hide"});
+      enteredFull=true;
+    }catch{} // Keep the fitting room usable when fullscreen is unavailable.
+  }
   $("closet-direction").onclick=async()=>{
     const portrait=!modal.classList.contains('portrait');
     direction(portrait);
     if(!screen.orientation?.lock||!matchMedia('(pointer:coarse)').matches)return;
     try{
-      if(!document.fullscreenElement && document.documentElement.requestFullscreen){
-        await document.documentElement.requestFullscreen();
-        enteredFull=true;
-      }
+      await enterFull();
       if(!modal.open)return;
       await screen.orientation.lock(portrait?'portrait':'landscape');
       unlocked=true;
@@ -236,12 +244,21 @@
     ++version;observer.disconnect();cancelAnimationFrame(raf);raf=0;
     controls?.dispose();clear(rig);renderer?.dispose();renderer?.domElement.remove();
     renderer=controls=world=camera=rig=null;
+    viewport.content=previousViewport;
+    theme.content=previousTheme;
     if(unlocked){screen.orientation.unlock();unlocked=false}
     if(enteredFull && document.fullscreenElement===document.documentElement)document.exitFullscreen().catch(()=>{});
     enteredFull=false;
   });
-  open.onclick=()=>{
-    if(!members?.size||modal.open)return;
+  open.onclick=async()=>{
+    if(!members?.size||modal.open||opening)return;
+    opening=true;
+    previousViewport=viewport.content;
+    previousTheme=theme.content;
+    viewport.content=previousViewport+", viewport-fit=cover";
+    theme.content="#e8f2ff";
+    if(matchMedia("(pointer:coarse)").matches)await enterFull();
+    opening=false;
     const m=members.get(previewSong?.default?.[0]?.member)||catalog.members[0];
     slot??={member:m.id,costume:m.costumes[0].id};
     $("closet-close").textContent='‹ '+tx("곡 목록","楽曲一覧","Songs");
