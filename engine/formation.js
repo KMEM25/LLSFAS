@@ -162,7 +162,7 @@
       const sample=draft.map(slot=>group.get(slot.member)).find(Boolean);
       if(sample) options.push({key,name:localName(sample),sample,count:group.size});
     }
-    options.sort((a,b)=>a.name.localeCompare(b.name,language));
+    sortOutfits(options, option => option.name);
     const base=draft.map(s=>members.get(s.member).costumes[0]);
     const special=draft.map(s=>costumes.get(song.songCostumes?.[s.member])).find(Boolean)
       || costumes.get(song.default[0]?.costume) || base[0];

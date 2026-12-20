@@ -1133,6 +1133,11 @@ function renderSongFilters() {
   updateFilterCount();
 }
 
+function sortOutfits(items, displayName) {
+  const collator = new Intl.Collator(language, { numeric: true, sensitivity: "accent" });
+  items.sort((a, b) => collator.compare(displayName(a), displayName(b)));
+}
+
 function pickerItems() {
   if (!picker) return;
   const { index, kind } = picker;
@@ -1143,6 +1148,7 @@ function pickerItems() {
   const choices = forMember ? catalog.members : current.costumes;
   const filtered = choices.filter((item) => (!forMember || !memberGroupFilter || item.group === memberGroupFilter)
     && [item.name, localName(item)].join(" ").toLocaleLowerCase().includes(query));
+  if (!forMember) sortOutfits(filtered, localName);
   pickerIcons?.disconnect();
   $("picker-items").replaceChildren(...filtered.map((item) => {
     const button = document.createElement("button");
