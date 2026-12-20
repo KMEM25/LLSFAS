@@ -34,19 +34,23 @@
   #closet-view canvas {width:100%;height:100%;touch-action:none;cursor:grab;display:block}
   #closet-view canvas:active{cursor:grabbing}
   #closet-tools{display:flex;flex-direction:column;align-items:stretch;align-self:center;gap:12px;background:#fffe;border:1px solid #c8d7f1;border-top:5px solid var(--accent);border-radius:16px;box-shadow:0 6px 24px #34447e16;margin:16px 22px 16px 0;padding:20px;max-height:calc(100% - 16px);overflow:auto}
-  #closet-tools button,#closet-shot,#closet-close{font-weight:700;color:#2b4065;background:#fff;border:1px solid #b7c8e4;box-shadow:0 2px #b2bed4;border-radius:9px}
+  #closet-tools button,#closet-shot,#closet-hide,#closet-close{font-weight:700;color:#2b4065;background:#fff;border:1px solid #b7c8e4;box-shadow:0 2px #b2bed4;border-radius:9px}
   #closet-tools #closet-costume{color:white;background:#e34b79;box-shadow:0 2px #ba3c63;border-color:#dc4572}
   #closet-person {font-size:clamp(18px,2.1vw,27px);line-height:1.2;overflow-wrap:anywhere}
   #closet-name{font-size:15px;display:block;margin-top:6px;overflow-wrap:anywhere}
   #closet-close{position:absolute;top:calc(12px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));z-index:2}
-  #closet-shot{position:absolute;z-index:2;top:calc(12px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));display:flex;align-items:center;gap:6px}
+  #closet-actions{position:absolute;z-index:2;top:calc(12px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));display:flex;align-items:center;gap:6px}
+  #closet-shot{display:flex;align-items:center;gap:6px}
+  #closet.clean[open]{padding:0;grid-template-columns:100%;grid-template-rows:100%}
+  #closet.clean[open] :is(#closet-actions,#closet-close,#closet-tip,#closet-tools){display:none}
+  #closet-view:focus{outline:none}
   #closet-shot svg{width:19px;height:19px}
   #closet:not(.portrait) #closet-tools{max-height:calc(100% - 80px);margin-block:68px 12px}
   @media(max-height:620px){
     #closet:not(.portrait) #closet-tools{max-height:calc(100% - 60px);margin-block:54px 6px}
   }
   #closet-scene{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;pointer-events:none}
-  #closet.portrait #closet-scene{grid-row:1/2}
+  #closet #closet-scene{grid-area:1/1/2/2}
   #closet-scene ~ #closet-view #closet-tip{background:#ffffffe6;border-radius:12px;padding:2px 8px}
   #closet.portrait #closet-bg{grid-column:1/-1}
   #closet-backgrounds{width:min(930px,96vw);max-width:96vw;height:min(730px,94dvh);max-height:94dvh;padding:12px;border:2px solid #c9d9f5;border-radius:15px;background:#f2f7ff;color:#293958}
@@ -71,7 +75,7 @@
   #closet.portrait #closet-name{display:inline;margin-left:10px}
   @media(max-height:620px),(max-width:600px){
     #closet-tools{margin:6px 8px 6px 0;padding:10px;gap:8px}
-    #closet-tools button,#closet-shot,#closet-close,#library #open-closet{font-size:14px;padding:4px 9px;min-height:33px}
+    #closet-tools button,#closet-shot,#closet-hide,#closet-close,#library #open-closet{font-size:14px;padding:4px 9px;min-height:33px}
     #closet-label{font-size:14px}
     #closet-tip{font-size:11px}
     #open-closet svg{width:17px;height:17px}
@@ -85,8 +89,8 @@
   const modal=document.createElement("dialog");
   modal.id="closet";modal.setAttribute("aria-labelledby","closet-person");
   modal.innerHTML=`<button id="closet-close"></button>
-    <button id="closet-shot" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg><span></span></button>
-    <div id="closet-view"><span id="closet-note" role="status"></span><span id="closet-tip"></span></div>
+    <div id="closet-actions"><button type="button" id="closet-hide"></button><button id="closet-shot" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg><span></span></button></div>
+    <div id="closet-view" tabindex="-1"><span id="closet-note" role="status"></span><span id="closet-tip"></span></div>
     <div id="closet-tools"><div id="closet-label"><strong id="closet-person"></strong><span id="closet-name"></span></div>
     <button id="closet-member"></button><button id="closet-costume"></button><button id="closet-bg"></button>
     <button id="closet-direction"></button><button id="closet-reset"></button></div>`;
@@ -231,7 +235,7 @@
       if(!restore)msg.textContent=tx("불러오는 중…","読み込み中…","Loading…");
       next=new Image();
       next.crossOrigin="anonymous";
-      next.alt="";next.id="closet-scene";next.dataset.key=id;
+      next.alt="";next.dataset.key=id;
       next.src=bgUrl(id);
       try{await next.decode()}catch{
         if(seq===bgVersion)msg.textContent=tx("배경을 불러오지 못했습니다. 다시 선택해 주세요.","背景を読み込めませんでした。","Unable to load background. Try again.");
@@ -239,8 +243,8 @@
       }
     }
     if(seq!==bgVersion||!modal.open)return;
-    bgImage?.remove();bgImage=next;
-    if(next)modal.prepend(next);
+    bgImage=next;
+    if(next){modal.prepend(scenery);paintScene()}else scenery.remove();
     try{localStorage.setItem(bgKey,id)}catch{}
     if(!restore)bgMenu.close();
   }
@@ -277,14 +281,92 @@
   $("bg-s").onclick=()=>showBackgrounds("s");
   $("bg-h").onclick=()=>showBackgrounds("h");
   bgMenu.onclose=()=>{bgVersion++};
-  modal.addEventListener("close",()=>{bgVersion++;bgImage?.remove();bgImage=null});
+  modal.addEventListener("close",()=>{bgVersion++;scenery.remove();scenery.width=0;bgImage=null});
+
+  const hideUI=$("closet-hide");
+  function cleanView(enabled){
+    modal.classList.toggle("clean",enabled);
+    resize();
+  }
+  hideUI.onclick=()=>{
+    cleanView(true);
+    view.focus({preventScroll:true});
+  };
+  let tap=null;
+  view.addEventListener("pointerdown",e=>{
+    tap=modal.classList.contains("clean")&&e.isPrimary&&e.button===0
+      ?{id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp}:null;
+  });
+  view.addEventListener("pointermove",e=>{
+    if(tap&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>7)tap=null;
+  });
+  view.addEventListener("pointercancel",()=>{tap=null});
+  view.addEventListener("pointerup",e=>{
+    if(tap&&tap.id===e.pointerId&&e.timeStamp-tap.time<450)cleanView(false);
+    tap=null;
+  });
+  modal.addEventListener("cancel",e=>{
+    if(modal.classList.contains("clean")){e.preventDefault();cleanView(false)}
+  });
+  view.addEventListener("keydown",e=>{
+    if(modal.classList.contains("clean")&&["Enter"," "].includes(e.key)){
+      e.preventDefault();cleanView(false);hideUI.focus();
+    }
+  });
+  modal.addEventListener("close",()=>{modal.classList.remove("clean");tap=null});
+  const scenery=document.createElement("canvas");
+  scenery.id="closet-scene";
+  scenery.setAttribute("aria-hidden","true");
+  function paintScene(){
+    if(!bgImage||!renderer||!modal.open)return;
+    const {width:w,height:h}=renderer.domElement;
+    if(!w||!h)return;
+    if(scenery.width===w&&scenery.height===h&&scenery.dataset.key===bgImage.dataset.key)return;
+    scenery.width=w;scenery.height=h;
+    scenery.dataset.key=bgImage.dataset.key;
+    const ctx=scenery.getContext("2d");
+    const iw=bgImage.naturalWidth,ih=bgImage.naturalHeight;
+    const scale=(w>=h?Math.min:Math.max)(w/iw,h/ih);
+    const bw=Math.round(iw*scale),bh=Math.round(ih*scale);
+    const x=Math.floor((w-bw)/2),y=Math.floor((h-bh)/2);
+    // Extend the outer scenery with a continuous scale at the join. Keep the
+    // middle of the original frame untouched, even on ultrawide phones.
+    if(x>0||y>0){
+      const horizontal=x>0;
+      const gap=horizontal?x:y;
+      const span=horizontal?bw:bh;
+      const ratio=Math.min(1,span*.44/(gap+1));
+      const sourceAt=d=>d*(ratio+Math.min(.18,1-ratio)*(1-d/(gap+1)));
+      const step=Math.max(1,Math.ceil(gap/32));
+      ctx.save();
+      if(horizontal)ctx.setTransform(-1,0,0,1,w,0);
+      else ctx.setTransform(1,0,0,-1,0,h);
+      for(let d=0;d<gap+1;d+=step){
+        const end=Math.min(gap+1,d+step);
+        const start=sourceAt(d)/scale;
+        const size=(sourceAt(end)-sourceAt(d))/scale;
+        if(horizontal){
+          ctx.drawImage(bgImage,start,0,size,ih,w-x+d,0,end-d,h);
+          ctx.drawImage(bgImage,iw-start-size,0,size,ih,w-x-bw-end,0,end-d,h);
+        }else{
+          ctx.drawImage(bgImage,0,start,iw,size,0,h-y+d,w,end-d);
+          ctx.drawImage(bgImage,0,ih-start-size,iw,size,0,h-y-bh-end,w,end-d);
+        }
+      }
+      ctx.restore();
+    }
+    ctx.drawImage(bgImage,x,y,bw,bh);
+  }
 
   const shot=$("closet-shot");
   shot.onclick=async()=>{
     if(!rig||!renderer||shot.disabled)return;
     const token=version;
     shot.disabled=true;
+    let restore=!modal.classList.contains("clean");
     try{
+      // Capture the same full viewport as Hide UI, restoring the controls before paint.
+      if(restore)cleanView(true);
       const name=[$("closet-person"),$("closet-name")].map(n=>n.textContent.replace(/[\\/:*?"<>|\x00-\x1f]/g,"_")).join("_");
       const canvas=document.createElement("canvas");
       const source=renderer.domElement;
@@ -300,17 +382,16 @@
         ctx.fillRect(-x/rx,-y/ry,w/rx,h/ry);
         ctx.restore();
       }
-      const box=(bgImage||modal).getBoundingClientRect(),area=view.getBoundingClientRect();
+      const box=modal.getBoundingClientRect(),area=view.getBoundingClientRect();
       const sx=w/area.width,sy=h/area.height;
       if(bgImage){
-        const scale=Math.max(box.width/bgImage.naturalWidth,box.height/bgImage.naturalHeight);
-        const bw=bgImage.naturalWidth*scale,bh=bgImage.naturalHeight*scale;
-        ctx.drawImage(bgImage,(box.left-area.left+(box.width-bw)/2)*sx,(box.top-area.top+(box.height-bh)/2)*sy,bw*sx,bh*sy);
+        ctx.drawImage(scenery,0,0,w,h);
       }else ellipse((box.left+box.width*.41-area.left)*sx,(box.top+box.height*.46-area.top)*sy,
         Math.SQRT2*.59*box.width*sx,Math.SQRT2*.54*box.height*sy,[[.18,"#fff"],[.65,"#e8f2ff"],[1,"#dddff6"]]);
       ellipse(.5*w,.92*h,.23*w,.03*h,[[0,"#6a799c33"],[1,"#6a799c00"]]);
       renderer.render(world,camera);
       ctx.drawImage(source,0,0);
+      if(restore){cleanView(false);restore=false}
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
       if(!blob)throw Error("PNG capture failed");
       const link=document.createElement("a");
@@ -321,7 +402,10 @@
     }catch(error){
       console.warn(error);
       alert(tx("스크린샷을 저장하지 못했습니다.","保存できませんでした。","Could not save screenshot."));
-    }finally{if(version===token)shot.disabled=false}
+    }finally{
+      if(restore&&modal.open&&version===token)cleanView(false);
+      if(version===token)shot.disabled=false;
+    }
   };
   const buttonName=()=>open.lastElementChild.textContent=tx("의상","衣装","Outfits");
   buttonName();
@@ -347,6 +431,7 @@
   function resize(){
     if(!renderer || !view.clientHeight || !view.clientWidth)return;
     renderer.setSize(view.clientWidth,view.clientHeight,false);
+    paintScene();
     camera.aspect=view.clientWidth/view.clientHeight;
     // Mobile system overlays temporarily resize the canvas. Keep the orbit and target.
     camera.updateProjectionMatrix();
@@ -524,12 +609,14 @@
     opening=false;
     const m=members.get(previewSong?.default?.[0]?.member)||catalog.members[0];
     slot??={member:m.id,costume:m.costumes[0].id};
+    hideUI.textContent=tx("UI 숨기기","UI非表示","Hide UI");
+    hideUI.title=tx("화면을 탭하면 UI가 다시 표시됩니다","タップで再表示","Tap to show controls again");
     shot.lastElementChild.textContent=$("mv-snapshot").textContent;
     $("closet-close").textContent='‹ '+tx("곡 목록","楽曲一覧","Songs");
     $("closet-member").textContent=tx("멤버 선택","メンバー選択","Member");
     $("closet-costume").textContent=tx("의상 선택","衣装選択","Outfit");
     $("closet-reset").textContent=tx("시점 초기화","視点リセット","Reset view");
-    $("closet-tip").textContent=tx("드래그로 회전 · 휠 또는 두 손가락으로 확대","ドラッグで回転 · ピンチで拡大","Drag to rotate · Pinch or scroll to zoom");
+    $("closet-tip").textContent=tx("드래그로 회전 · 확대/축소 · UI 복원은 화면 탭","ドラッグで回転 · ピンチで拡大 · タップでUI表示","Drag to rotate · Pinch to zoom · Tap to restore UI");
     direction(innerHeight>innerWidth);
     $("closet-bg").textContent=tx("배경 선택","背景選択","Background");
     modal.showModal();
