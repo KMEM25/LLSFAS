@@ -1126,7 +1126,7 @@ function renderSongFilters() {
 function pickerItems() {
   if (!picker) return;
   const { index, kind } = picker;
-  const slot = draft[index];
+  const slot = picker.preview || draft[index];
   const forMember = kind === "member";
   const current = members.get(slot.member);
   const query = $("picker-search").value.trim().toLocaleLowerCase();
@@ -1145,6 +1145,7 @@ function pickerItems() {
     label.textContent = localName(item);
     button.append(iconImage(kind, item, pickerIcons), label);
     button.addEventListener("click", () => {
+      if (picker.choose) return picker.choose(item);
       if (forMember && item.id !== slot.member) {
         const preferred = song.default.find((original) => original.member === item.id);
         const suggested = song.songCostumes?.[item.id] ?? preferred?.costume;
@@ -1169,8 +1170,8 @@ function pickerFilters() {
   if (!picker) return;
   const {index, kind} = picker;
   const forMember = kind === "member";
-  const member = members.get(draft[index].member);
-  $("picker-slot").textContent = tr("슬롯 {n}", {n: index + 1}) + (song.center[index] ? " · " + tr("센터") : "");
+  const member = members.get((picker.preview || draft[index]).member);
+  $("picker-slot").textContent = picker.preview ? tr("의상") : tr("슬롯 {n}", {n: index + 1}) + (song.center[index] ? " · " + tr("센터") : "");
   $("picker-title").textContent = forMember ? tr("멤버 선택") : tr("{name}의 의상", {name: localName(member)});
   $("picker-search").placeholder = tr(forMember ? "멤버 검색" : "의상 검색");
   $("picker-groups").hidden = !forMember;
@@ -1447,7 +1448,7 @@ async function prepare(lineup, background = false) {
     if (!request.playNow && !request.followup) setWarmProgress(song,10);
     loading.update(87, "브라우저에서 3D 장면을 불러오는 중");
     if (!scene && fesSongs.has(song.id)) {
-      const fes = await import("./engine/fes.js?v=44");
+      const fes = await import("./engine/fes.js?v=45");
       if (request.signal.aborted) return;
       scene = fes.create($("stage"),fesRoot(song),song);
     } else if (!scene) {

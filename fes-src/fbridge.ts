@@ -415,6 +415,17 @@ export function makeDirector(stage,start,item){
  let tracking=null;
  let distance=0,desired=0,blockedSince=null,rescue=false;
  let solids=[],venue,refresh=-Infinity;
+ const hits=[];
+ // Keep a single sweep across consecutive full-stage cues. No restart in
+ // the middle of a formation change, even when the old cue ends on a beat.
+ const sweeps=plan?.map((cue,i)=>{
+   let first=i,last=i;
+   if(cue[1]===0 || cue[1]===4){
+     while(first>0 && plan[first-1][1]===cue[1])first--;
+     while(last+1<plan.length && plan[last+1][1]===cue[1])last++;
+   }
+   return [first,plan[first][0],plan[last+1]?.[0]??item.duration*10];
+ });
  function blocked(origin,point){
    direction.subVectors(point,origin);
    ray.far=direction.length()-.12;
@@ -422,7 +433,7 @@ export function makeDirector(stage,start,item){
    ray.set(origin,direction.normalize());
    for(const mesh of solids){
      if(!mesh.visible || !mesh.layers.test(cam.layers))continue;
-     if(ray.intersectObject(mesh,false).length)return true;
+     hits.length=0; if(ray.intersectObject(mesh,false,hits).length)return true;
    }
    return false;
  }
@@ -471,9 +482,9 @@ export function makeDirector(stage,start,item){
      while(frame>0 && local<plan[frame][0])frame--;
      while(frame+1<plan.length && local>=plan[frame+1][0])frame++;
    }
-   const cue=plan?.[frame],beat=cue?frame:Math.floor(local/70);
+   const cue=plan?.[frame],span=sweeps?.[frame],beat=span?span[0]:Math.floor(local/70);
    const kind=cue?cue[1]:(beat%3===1?1:0);
-   const pct=cue?T.MathUtils.smoothstep(local,cue[0],plan[frame+1]?.[0]??item.duration*10):0;
+   const pct=span?T.MathUtils.smoothstep(local,span[1],span[2]):0;
    const drift=(beat%2?1:-1)*(pct-.5);
    // Keep the venue in frame when performers leave through the wings.
    if(!broadcast && kind===6){
@@ -487,7 +498,7 @@ export function makeDirector(stage,start,item){
    }
    if(!all.length)return;
    const close=kind===2;
-   const range=close?2.1-.07*pct:2.95-.10*pct;
+   const range=close?2.18-.095*pct:3.08-.14*pct;
    const inspect=t>=next || !broadcast && beat!==shot;
    if(inspect){
      next=t+.24;
@@ -537,7 +548,8 @@ export function makeDirector(stage,start,item){
      }
      const single=!broadcast && (kind===1 || kind===2) && !wide;
      if(single){
-       const candidates=cast.slice().sort((a,b)=>score(b)-score(a));
+       const ranked=focus?null:cast.map(m=>({m,priority:score(m)}));
+       const candidates=focus?[focus]:ranked.sort((a,b)=>b.priority-a.priority).map(x=>x.m);
        function score(m){
          const lip=stage.lips.sample(m.source??m.cid,t);
          return (m.cid===slotIds[cue?.[2]-1]?12:0)+(m===focus?20:0)+(lip?.some((x,i)=>i<5 && x>.2)?2:0)
@@ -546,9 +558,10 @@ export function makeDirector(stage,start,item){
        let found=false;
        for(const m of candidates){
          if(focus && focus!==m)continue;
-         target.copy(m.hips);target.y+=close ? .48:.26;
-         for(const a of focus?[angle]:[0,-.32,.32]){
-           view(target,range,a+drift*.065,.12);
+         target.copy(m.hips);target.y+=close ? .36:.16;
+         const flank=(beat%2?1:-1)*(close?.18:.235);
+         for(const a of focus?[angle]:[flank,0,-flank,-.36,.36]){
+           view(target,range,a+drift*.085,.12);
            if(!clear(m,eye,all) || blocked(eye,target) ||
               blocked(eye,projected.copy(target).addScaledVector(up,.23)))continue;
            focus=m;angle=a;found=true;break;
@@ -572,11 +585,22 @@ export function makeDirector(stage,start,item){
        const d=(near-far)/2+Math.max(pair.length===2 ? 2.85 : 3.95,((hi-lo)/2+.92)/(.31*Math.max(.5,cam.aspect)));
        goal.copy(p);desired=d;
        if(jump || cut || !distance){center.copy(p);distance=d;}
-       angle=0;
-       for(const pan of [0,-.14,.14]){
+       // Commit the side of the shot on the cut. Test the whole camera arc
+       // instead of snapping the viewpoint to the opposite side every poll.
+       const sweep=kind===4?.21:kind===3?.08:.12;
+       if(cut)angle=0;
+       const stagedPan=item.key==="588" && cue?.[0]===320 ? -.24 :
+         item.key==="787" && cue?.[0]===54 ? .23 : 0;
+       for(const pan of cut?[stagedPan,0,-.14,.14].filter((v,i,a)=>a.indexOf(v)===i):[angle]){
+         let safe=true;
+         for(const k of cut?[-.5,0,.5]:[drift]){
+           view(center,distance,pan+k*sweep,distance*(kind===4?.24:.14));
+           if(blocked(eye,center)){safe=false;break}
+         }
+         if(!safe){if((!cut || pan===.14) && pair.length===2){wide=true;next=t;}continue}
          view(center,distance,pan,distance*.16);
          if(!blocked(eye,center) && (pair.length!==2 || pair.every(m=>clear(m,eye,all)))){angle=pan;break;}
-         if(pan===.14 && pair.length===2){wide=true;next=t;}
+         if((!cut || pan===.14) && pair.length===2){wide=true;next=t;}
        }
      }
    }
@@ -585,7 +609,7 @@ export function makeDirector(stage,start,item){
    if(preset){
      eye.fromArray(preset);target.copy(eye).addScaledVector(presetAim,preset[2]);
    }else if(focus){
-     target.copy(focus.hips);target.y+=close ? .48 : .26;
+     target.copy(focus.hips);target.y+=close ? .36 : .16;
      // Lock out small dance bounces. Pan faster than we tilt, and
      // restart on cuts so a new subject never inherits the previous aim.
      if(jump || tracking!==focus){aim.copy(target);tracking=focus;}
@@ -596,7 +620,7 @@ export function makeDirector(stage,start,item){
      const tilt=Math.sign(dy)*Math.max(0,Math.abs(dy)-.085)*(1-Math.exp(-step*3));
      aim.y+=T.MathUtils.clamp(tilt,-step*.48,step*.48);
      target.copy(aim);
-     view(target,range,angle+drift*.065,.12);
+     view(target,range,angle+drift*.085,.12);
    }else{
      const step=Math.max(0,dt),blend=1-Math.exp(-step*3);
      const height=center.y;
@@ -617,7 +641,7 @@ export function makeDirector(stage,start,item){
        }
      }
      const pull=Math.max(fit,distance*(1+(crane ? .065:.025)*(1-pct)));
-     view(target,pull,angle+drift*.07,pull*(crane ? .28-.12*pct:.14));
+     view(target,pull,angle+drift*(crane?.21:kind===3?.08:.12),pull*(crane ? .33-.18*pct:.14));
    }
    cam.up.copy(up);cam.position.copy(eye);cam.lookAt(target);
    stage.controls.target.copy(target);
