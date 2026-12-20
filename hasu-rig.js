@@ -1355,5 +1355,5 @@
     } };
   }
 
-  window.HasunosoraRig = { prepareMeshes, hideTransformBranches, guestSprings, preparePalette, create, load, restoreEyeHighlight, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
+  window.HasunosoraRig = { prepareMeshes, faceRig, blinkAt, hideTransformBranches, guestSprings, preparePalette, create, load, restoreEyeHighlight, clothData, protectCloth, poseRotations, shareSkins, skirtFit, lowerBody, fingerMotion };
 })();
