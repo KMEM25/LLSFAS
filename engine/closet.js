@@ -30,10 +30,10 @@
   #closet {--accent:#ed5980;position:fixed;inset:0;margin:0;width:auto;max-width:none;height:auto;max-height:none;border:0;padding:0;background:#e8f2ff radial-gradient(ellipse at 41% 46%,#fff 18%,#e8f2ff 65%,#dddff6);color:#25345f;overflow:hidden}
   #closet[open]{display:grid;grid-template-columns:minmax(0,1fr) clamp(226px,27vw,370px);grid-template-rows:minmax(0,1fr);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
   #closet.portrait[open]{grid-template-columns:100%;grid-template-rows:minmax(0,1fr) auto}
-  #closet-view {position:relative;overflow:hidden;min-height:0;background:radial-gradient(ellipse 23% 3% at 50% 92%,#6a799c33,transparent)}
+  #closet-view {position:absolute;inset:0;overflow:hidden;min-height:0;background:radial-gradient(ellipse 23% 3% at 50% 92%,#6a799c33,transparent)}
   #closet-view canvas {width:100%;height:100%;touch-action:none;cursor:grab;display:block}
   #closet-view canvas:active{cursor:grabbing}
-  #closet-tools{display:flex;flex-direction:column;align-items:stretch;align-self:center;gap:12px;background:#fffe;border:1px solid #c8d7f1;border-top:5px solid var(--accent);border-radius:16px;box-shadow:0 6px 24px #34447e16;margin:16px 22px 16px 0;padding:20px;max-height:calc(100% - 16px);overflow:auto}
+  #closet-tools{position:relative;grid-area:1/2;display:flex;flex-direction:column;align-items:stretch;align-self:center;gap:12px;background:#fffe;border:1px solid #c8d7f1;border-top:5px solid var(--accent);border-radius:16px;box-shadow:0 6px 24px #34447e16;margin:16px 22px 16px 0;padding:20px;max-height:calc(100% - 16px);overflow:auto}
   #closet-tools button,#closet-shot,#closet-hide,#closet-close{font-weight:700;color:#2b4065;background:#fff;border:1px solid #b7c8e4;box-shadow:0 2px #b2bed4;border-radius:9px}
   #closet-tools #closet-costume{color:white;background:#e34b79;box-shadow:0 2px #ba3c63;border-color:#dc4572}
   #closet-person {font-size:clamp(18px,2.1vw,27px);line-height:1.2;overflow-wrap:anywhere}
@@ -41,8 +41,7 @@
   #closet-close{position:absolute;top:calc(12px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));z-index:2}
   #closet-actions{position:absolute;z-index:2;top:calc(12px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));display:flex;align-items:center;gap:6px}
   #closet-shot{display:flex;align-items:center;gap:6px}
-  #closet.clean[open]{padding:0;grid-template-columns:100%;grid-template-rows:100%}
-  #closet.clean[open] :is(#closet-actions,#closet-close,#closet-tip,#closet-tools){display:none}
+  #closet.clean[open] :is(#closet-hide,#closet-close,#closet-tip,#closet-tools){display:none}
   #closet-view:focus{outline:none}
   #closet-shot svg{width:19px;height:19px}
   #closet:not(.portrait) #closet-tools{max-height:calc(100% - 80px);margin-block:68px 12px}
@@ -50,7 +49,7 @@
     #closet:not(.portrait) #closet-tools{max-height:calc(100% - 60px);margin-block:54px 6px}
   }
   #closet-scene{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;pointer-events:none}
-  #closet #closet-scene{grid-area:1/1/2/2}
+  #closet.portrait #closet-tip{top:calc(55px + env(safe-area-inset-top));bottom:auto}
   #closet-scene ~ #closet-view #closet-tip{background:#ffffffe6;border-radius:12px;padding:2px 8px}
   #closet.portrait #closet-bg{grid-column:1/-1}
   #closet-backgrounds{width:min(930px,96vw);max-width:96vw;height:min(730px,94dvh);max-height:94dvh;padding:12px;border:2px solid #c9d9f5;border-radius:15px;background:#f2f7ff;color:#293958}
@@ -69,8 +68,8 @@
   @media(max-height:390px){#closet:not(.portrait) #closet-tools{gap:5px;padding:6px}#closet-backgrounds[open]{gap:5px;padding:7px}}
 
   #closet-note{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:white;border-radius:12px;padding:14px;color:#293650}
-  #closet-tip{position:absolute;bottom:5px;left:0;width:100%;text-align:center;font-size:13px;color:#55628b;pointer-events:none}
-  #closet.portrait #closet-tools{margin:0 auto 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(98%,570px);padding:10px;gap:8px;max-height:40dvh}
+  #closet-tip{position:absolute;bottom:calc(5px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:98%;text-align:center;font-size:13px;color:#55628b;pointer-events:none}
+  #closet.portrait #closet-tools{grid-area:2/1;margin:0 auto 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(98%,570px);padding:10px;gap:8px;max-height:40dvh}
   #closet.portrait #closet-label{grid-column:1/-1;text-align:center}
   #closet.portrait #closet-name{display:inline;margin-left:10px}
   @media(max-height:620px),(max-width:600px){
@@ -243,8 +242,9 @@
       }
     }
     if(seq!==bgVersion||!modal.open)return;
+    bgImage?.remove();
     bgImage=next;
-    if(next){modal.prepend(scenery);paintScene()}else scenery.remove();
+    if(next){next.id="closet-scene";modal.prepend(next)}
     try{localStorage.setItem(bgKey,id)}catch{}
     if(!restore)bgMenu.close();
   }
@@ -281,12 +281,11 @@
   $("bg-s").onclick=()=>showBackgrounds("s");
   $("bg-h").onclick=()=>showBackgrounds("h");
   bgMenu.onclose=()=>{bgVersion++};
-  modal.addEventListener("close",()=>{bgVersion++;scenery.remove();scenery.width=0;bgImage=null});
+  modal.addEventListener("close",()=>{bgVersion++;bgImage?.remove();bgImage=null});
 
   const hideUI=$("closet-hide");
   function cleanView(enabled){
     modal.classList.toggle("clean",enabled);
-    resize();
   }
   hideUI.onclick=()=>{
     cleanView(true);
@@ -314,59 +313,12 @@
     }
   });
   modal.addEventListener("close",()=>{modal.classList.remove("clean");tap=null});
-  const scenery=document.createElement("canvas");
-  scenery.id="closet-scene";
-  scenery.setAttribute("aria-hidden","true");
-  function paintScene(){
-    if(!bgImage||!renderer||!modal.open)return;
-    const {width:w,height:h}=renderer.domElement;
-    if(!w||!h)return;
-    if(scenery.width===w&&scenery.height===h&&scenery.dataset.key===bgImage.dataset.key)return;
-    scenery.width=w;scenery.height=h;
-    scenery.dataset.key=bgImage.dataset.key;
-    const ctx=scenery.getContext("2d");
-    const iw=bgImage.naturalWidth,ih=bgImage.naturalHeight;
-    const scale=(w>=h&&iw>=ih?Math.min:Math.max)(w/iw,h/ih);
-    const bw=Math.round(iw*scale),bh=Math.round(ih*scale);
-    const x=Math.floor((w-bw)/2),y=Math.floor((h-bh)/2);
-    // Extend the outer scenery with a continuous scale at the join. Keep the
-    // middle of the original frame untouched, even on ultrawide phones.
-    if(x>0||y>0){
-      const horizontal=x>0;
-      const gap=horizontal?x:y;
-      const span=horizontal?bw:bh;
-      const ratio=Math.min(1,span*.44/(gap+1));
-      const sourceAt=d=>d*(ratio+Math.min(.18,1-ratio)*(1-d/(gap+1)));
-      const step=Math.max(1,Math.ceil(gap/32));
-      ctx.save();
-      if(horizontal)ctx.setTransform(-1,0,0,1,w,0);
-      else ctx.setTransform(1,0,0,-1,0,h);
-      for(let d=0;d<gap+1;d+=step){
-        const end=Math.min(gap+1,d+step);
-        const start=sourceAt(d)/scale;
-        const size=(sourceAt(end)-sourceAt(d))/scale;
-        if(horizontal){
-          ctx.drawImage(bgImage,start,0,size,ih,w-x+d,0,end-d,h);
-          ctx.drawImage(bgImage,iw-start-size,0,size,ih,w-x-bw-end,0,end-d,h);
-        }else{
-          ctx.drawImage(bgImage,0,start,iw,size,0,h-y+d,w,end-d);
-          ctx.drawImage(bgImage,0,ih-start-size,iw,size,0,h-y-bh-end,w,end-d);
-        }
-      }
-      ctx.restore();
-    }
-    ctx.drawImage(bgImage,x,y,bw,bh);
-  }
-
   const shot=$("closet-shot");
   shot.onclick=async()=>{
     if(!rig||!renderer||shot.disabled)return;
     const token=version;
     shot.disabled=true;
-    let restore=!modal.classList.contains("clean");
     try{
-      // Capture the same full viewport as Hide UI, restoring the controls before paint.
-      if(restore)cleanView(true);
       const name=[$("closet-person"),$("closet-name")].map(n=>n.textContent.replace(/[\\/:*?"<>|\x00-\x1f]/g,"_")).join("_");
       const canvas=document.createElement("canvas");
       const source=renderer.domElement;
@@ -385,13 +337,15 @@
       const box=modal.getBoundingClientRect(),area=view.getBoundingClientRect();
       const sx=w/area.width,sy=h/area.height;
       if(bgImage){
-        ctx.drawImage(scenery,0,0,w,h);
+        // Match the centered CSS object-fit: cover, independent of control visibility.
+        const scale=Math.max(w/bgImage.naturalWidth,h/bgImage.naturalHeight);
+        const bw=bgImage.naturalWidth*scale,bh=bgImage.naturalHeight*scale;
+        ctx.drawImage(bgImage,(w-bw)/2,(h-bh)/2,bw,bh);
       }else ellipse((box.left+box.width*.41-area.left)*sx,(box.top+box.height*.46-area.top)*sy,
         Math.SQRT2*.59*box.width*sx,Math.SQRT2*.54*box.height*sy,[[.18,"#fff"],[.65,"#e8f2ff"],[1,"#dddff6"]]);
       ellipse(.5*w,.92*h,.23*w,.03*h,[[0,"#6a799c33"],[1,"#6a799c00"]]);
       renderer.render(world,camera);
       ctx.drawImage(source,0,0);
-      if(restore){cleanView(false);restore=false}
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
       if(!blob)throw Error("PNG capture failed");
       const link=document.createElement("a");
@@ -403,7 +357,6 @@
       console.warn(error);
       alert(tx("스크린샷을 저장하지 못했습니다.","保存できませんでした。","Could not save screenshot."));
     }finally{
-      if(restore&&modal.open&&version===token)cleanView(false);
       if(version===token)shot.disabled=false;
     }
   };
@@ -431,7 +384,6 @@
   function resize(){
     if(!renderer || !view.clientHeight || !view.clientWidth)return;
     renderer.setSize(view.clientWidth,view.clientHeight,false);
-    paintScene();
     camera.aspect=view.clientWidth/view.clientHeight;
     // Mobile system overlays temporarily resize the canvas. Keep the orbit and target.
     camera.updateProjectionMatrix();
