@@ -3,6 +3,27 @@
   const tx=(ko,ja,en)=>({ko,ja,en})[language]||ko;
   const style=document.createElement("style");
   style.textContent=`
+  #library .library-deck{grid-template-rows:auto minmax(0,1fr) auto}
+  #library .song-shelf{grid-row:1/4}
+  #library .search{max-width:none}
+  #library .song-preview{align-self:start;margin-top:5px;max-height:calc(100% - 5px)}
+  #library #open-closet{grid-area:3/2;justify-self:end;min-width:108px;margin:14px 0 max(14px,env(safe-area-inset-bottom))}
+  @media(orientation:landscape) and (max-height:800px){
+    #library .song-preview{padding:clamp(6px,1.6dvh,14px) 3%}
+    #library .stage-art{width:min(100%,calc((100dvh - 370px)*2.4));margin:10px auto}
+  }
+  @media(orientation:landscape) and (max-height:620px){
+    #library #open-closet{min-width:88px;margin:9px 0 max(6px,env(safe-area-inset-bottom))}
+    #library .stage-art{width:min(100%,75dvh,max(115px,calc((100dvh - 266px)*2.38)));margin:4px auto}
+    #library #preview-title{line-height:1.15;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    #library #open-lineup{width:70%}
+  }
+  @media(orientation:portrait) and (max-width:740px){
+    #library .library-deck{grid-template-rows:auto auto minmax(0,1fr) auto}
+    #library .song-preview{margin:0 0 10px;max-height:31dvh}
+    #library .song-shelf{grid-row:3}
+    #library #open-closet{grid-area:4/1;margin:6px 0 max(10px,env(safe-area-inset-bottom))}
+  }
   #open-closet {flex:none;display:flex;align-items:center;justify-content:center;gap:6px;color:#384674;font-weight:700;border:1px solid #b7c8e4;box-shadow:0 2px #b2bed4;background:linear-gradient(145deg,#fff 62%,#eaf0ff 62%);border-radius:6px}
   #open-closet svg{width:20px;height:20px}
   #closet {--accent:#ed5980;position:fixed;inset:0;margin:0;width:100%;max-width:none;height:100dvh;max-height:none;border:0;padding:0;background:radial-gradient(ellipse at 41% 46%,#fff 18%,#e8f2ff 65%,#dddff6);color:#25345f;overflow:hidden}
@@ -27,14 +48,14 @@
     #closet-tools button,#closet-close,#library #open-closet{font-size:14px;padding:4px 9px;min-height:33px}
     #closet-label{font-size:14px}
     #closet-tip{font-size:11px}
-    #open-closet svg{display:none}
+    #open-closet svg{width:17px;height:17px}
     #closet.portrait #closet-tools{max-height:48dvh}
   }`;
   document.head.append(style);
   const open=document.createElement("button");
   open.id="open-closet";open.type="button";
   open.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M8 3a4 4 0 0 0 8 0l6 4-3 5-2-1v10H7V11l-2 1-3-5z"/></svg><span></span>';
-  $("open-song-filters").after(open);
+  $("song-preview").after(open);
   const modal=document.createElement("dialog");
   modal.id="closet";modal.setAttribute("aria-labelledby","closet-person");
   modal.innerHTML=`<button id="closet-close"></button><div id="closet-view"><span id="closet-note" role="status"></span><span id="closet-tip"></span></div>
