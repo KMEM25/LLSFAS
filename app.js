@@ -39,7 +39,7 @@ const songFilters = { groups: new Set(), kinds: new Set(), singers: new Set(), t
 const clock = window.MVStudioPlaybackClock.create();
 const storageKey = "sifas-mv-lineup-v2";
 let catalog, members, costumes, song, previewSong, scene, project;
-let previewPlayback;
+let previewPlayback, previewSuspended = false;
 let memberGroupFilter = 0;
 let draft = [];
 let picker = null;
@@ -682,15 +682,17 @@ function stopSongPreview() {
 }
 
 function playSongPreview(item) {
-  if (previewPlayback?.id === item.id) return;
+  if (previewSuspended) return;
+  const resume = previewPlayback?.id === item.id;
+  if (resume && !previewAudio.paused) return;
   const playback = { id: item.id };
   previewPlayback = playback;
   $("preview-status").textContent = tr("미리듣기 준비 중…");
-  previewAudio.src = localCovers.get(item.id)?.preview || (fesSongs.has(item.id) ? fesAudio(item) : dataUrl("/api/preview/" + item.id + ".mp3"));
+  if (!resume) previewAudio.src = localCovers.get(item.id)?.preview || (fesSongs.has(item.id) ? fesAudio(item) : dataUrl("/api/preview/" + item.id + ".mp3"));
   previewAudio.play().then(() => {
     if (previewPlayback === playback) $("preview-status").textContent = tr("미리듣기 재생 중");
   }).catch((error) => {
-    if (previewPlayback !== playback) return;
+    if (previewPlayback !== playback || previewSuspended) return;
     stopSongPreview();
     if (error.name !== "NotAllowedError") $("preview-status").textContent = tr("이 곡의 미리듣기를 불러오지 못했습니다.");
   });

@@ -249,10 +249,14 @@
     if(unlocked){screen.orientation.unlock();unlocked=false}
     if(enteredFull && document.fullscreenElement===document.documentElement)document.exitFullscreen().catch(()=>{});
     enteredFull=false;
+    previewSuspended=false;
+    if(currentStep==="library" && previewSong)playSongPreview(previewSong);
   });
   open.onclick=async()=>{
     if(!members?.size||modal.open||opening)return;
     opening=true;
+    previewSuspended=true;
+    previewAudio.pause();
     previousViewport=viewport.content;
     previousTheme=theme.content;
     viewport.content=previousViewport+", viewport-fit=cover";
