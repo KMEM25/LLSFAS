@@ -22,9 +22,6 @@
   #closet.portrait #closet-tools{margin:0 auto 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(98%,570px);padding:10px;gap:8px;max-height:40dvh}
   #closet.portrait #closet-label{grid-column:1/-1;text-align:center}
   #closet.portrait #closet-name{display:inline;margin-left:10px}
-  #closet-pose{display:grid;grid-template-columns:1fr 1fr;gap:4px;grid-column:1/-1}
-  #closet-tools #closet-pose button{font-size:14px;padding:5px;min-height:36px}
-  #closet-tools #closet-pose [aria-pressed=true]{background:#364f86;border-color:#364f86;color:white;box-shadow:0 2px #213762}
   @media(max-height:620px),(max-width:600px){
     #closet-tools{margin:6px 8px 6px 0;padding:10px;gap:8px}
     #closet-tools button,#closet-close,#library #open-closet{font-size:14px;padding:4px 9px;min-height:33px}
@@ -43,7 +40,6 @@
   modal.innerHTML=`<button id="closet-close"></button><div id="closet-view"><span id="closet-note" role="status"></span><span id="closet-tip"></span></div>
     <div id="closet-tools"><div id="closet-label"><strong id="closet-person"></strong><span id="closet-name"></span></div>
     <button id="closet-member"></button><button id="closet-costume"></button>
-    <div id="closet-pose"><button id="closet-basic"></button><button id="closet-idle"></button></div>
     <button id="closet-direction"></button><button id="closet-reset"></button></div>`;
   document.body.append(modal);
   const view=$("closet-view"),note=$("closet-note");
@@ -51,21 +47,12 @@
   buttonName();
   new MutationObserver(buttonName).observe($("open-song-filters"),{childList:true,subtree:true});
   let enteredFull=false,slot,renderer,world,camera,controls,rig,version=0,raf=0,unlocked=false;
-  let idle=true;
-  function selectPose(active){
-    idle=active;
-    $("closet-basic").setAttribute("aria-pressed",!idle);
-    $("closet-idle").setAttribute("aria-pressed",idle);
-    rig?.motion?.set(idle);draw();
-  }
-  $("closet-basic").onclick=()=>selectPose(false);
-  $("closet-idle").onclick=()=>selectPose(true);
   function draw(){
     if(renderer && !raf && modal.open)raf=requestAnimationFrame(now=>{
       raf=0;if(!renderer||!modal.open||document.hidden)return;
       rig?.motion?.tick(now);
       renderer.render(world,camera);
-      if(idle&&rig?.motion)draw();
+      if(rig?.motion)draw();
     });
   }
   document.addEventListener('visibilitychange',draw);
@@ -134,10 +121,9 @@
       }
       if(token!==version)return clear(model);
       frame(root,!!actor.hasu);
-      try{model.motion=await outfitIdle(T,root,actor,slot.member)}catch(e){console.error(e)}
+      model.motion=await outfitIdle(T,root,actor,slot.member);
       if(token!==version)return clear(model);
-      $("closet-idle").disabled=!model.motion;
-      rig=model;selectPose(idle&&!!model.motion);world.add(root);note.hidden=true;reset();
+      rig=model;world.add(root);note.hidden=true;reset();
     }catch(error){
       clear(model);
       if(token!==version)return;
@@ -239,8 +225,6 @@
     $("closet-member").textContent=tx("멤버 선택","メンバー選択","Member");
     $("closet-costume").textContent=tx("의상 선택","衣装選択","Outfit");
     $("closet-reset").textContent=tx("시점 초기화","視点リセット","Reset view");
-    $("closet-basic").textContent=tx("\uAE30\uBCF8 \uC790\uC138","\u57FA\u672C\u59FF\u52E2","Basic");
-    $("closet-idle").textContent=tx("\uB300\uAE30 \uC790\uC138","\u5F85\u6A5F\u59FF\u52E2","Idle");
     $("closet-tip").textContent=tx("드래그로 회전 · 휠 또는 두 손가락으로 확대","ドラッグで回転 · ピンチで拡大","Drag to rotate · Pinch or scroll to zoom");
     direction(innerHeight>innerWidth);
     modal.showModal();
