@@ -326,7 +326,7 @@
     scenery.dataset.key=bgImage.dataset.key;
     const ctx=scenery.getContext("2d");
     const iw=bgImage.naturalWidth,ih=bgImage.naturalHeight;
-    const scale=(w>=h?Math.min:Math.max)(w/iw,h/ih);
+    const scale=(w>=h&&iw>=ih?Math.min:Math.max)(w/iw,h/ih);
     const bw=Math.round(iw*scale),bh=Math.round(ih*scale);
     const x=Math.floor((w-bw)/2),y=Math.floor((h-bh)/2);
     // Extend the outer scenery with a continuous scale at the join. Keep the
