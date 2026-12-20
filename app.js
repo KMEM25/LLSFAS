@@ -208,6 +208,16 @@ async function switchPerformance(entry) {
 function fesRoot(item) {return dataUrl("/api/fes/"+(item.key==="882"?"v1":"v2"));}
 function fesAudio(item) {return fesRoot(item)+"/"+(item.key==="882"?"song":item.key)+".m4a";}
 async function api(path, options) {
+  const outfit = /^\/api\/actor\/(\d+)\.json$/.exec(path);
+  if (outfit) {
+    const c = costumes?.get(Number(outfit[1]));
+    if (c?.archived) return {
+      memberId:c.member, costumeId:c.id,
+      hasu:{glb:dataUrl(`/api/hasu/model/${c.id}.glb`),
+        avatar:dataUrl(`/api/hasu/avatar/${c.id}.json`),
+        face:dataUrl(`/api/hasu/face/${c.id}.json`)}
+    };
+  }
   if(path.startsWith("/api/song/")){
     const id=Number(path.slice(10));
     const cover=localCovers.get(id);
@@ -1772,6 +1782,28 @@ async function start() {
           icon:dataUrl(`/api/hasu/thumbnail/${id}.webp`)}))});
     }
     mergePerformances();
+    // Match by series ID because translated names can collide between uniforms.
+    for (const member of catalog.members.filter(m => m.group === 4)) {
+      const seriesOf = id => Math.floor((id - 3000000000) / 1000000);
+      const seen = new Set();
+      // Preserve the existing last-entry default when a series has two hairstyles.
+      for (const c of [...member.costumes].reverse()) {
+        const series = seriesOf(c.id);
+        if (seen.has(series)) c.hair = String(c.id%100).padStart(2,"0");
+        c.setKey = "hasu|" + series + (c.hair ? "|hair" + c.hair : "");
+        seen.add(series);
+      }
+      for (const [id, owner, ko, ja, en] of (typeof archivedOutfits === "undefined" ? [] : archivedOutfits)) {
+        if (owner !== member.id || member.costumes.some(c => c.id === id)) continue;
+        const series = seriesOf(id), hair = seen.has(series) ? String(id%100).padStart(2,"0") : "";
+        seen.add(series);
+        const titleKey = fesCatalog.sets[ja];
+        member.costumes.push({id, archived:true, source:"hasu", hair,
+          setKey:"hasu|" + series + (hair ? "|hair" + hair : ""),
+          name:ko, names:{ja,en}, icon:dataUrl(`/api/hasu/thumbnail/${id}.webp`),
+          fesTitle:titleKey && fesSongs.get(3030000 + Number(titleKey))});
+      }
+    }
     const query = new URLSearchParams(location.search).get("song");
     const match = fesCatalog.songs.find(v=>v.title===query||v.key===query);
     if(match) $("search").value=match.title;

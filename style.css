@@ -500,3 +500,6 @@ body:has(#library:not([hidden])) .studio {flex:1;min-height:0;padding-block:0}
  .set-choices {height:32dvh;grid-template-columns:repeat(3,minmax(0,1fr))}
  .set-layout .batch-grid {max-height:21dvh}
 }
+
+.set-layout .batch-grid {grid-auto-rows:max-content;align-content:start}
+#team-dialog .set-layout .batch-grid button {display:grid;grid-template-rows:auto auto auto;gap:3px;height:auto;min-height:max-content;line-height:1.25;white-space:normal}

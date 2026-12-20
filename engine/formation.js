@@ -143,7 +143,7 @@
     const sets = new Map();
     for (const c of costumes.values()) {
       const name=(c.names?.en || c.name).normalize("NFKC").trim().toLowerCase();
-      const key = (c.source || "native")+"|"+(aliases.get(name) || name);
+      const key = c.setKey || (c.source || "native")+"|"+(aliases.get(name) || name);
       if (!sets.has(key)) sets.set(key,new Map());
       sets.get(key).set(c.member,c);
     }
@@ -158,7 +158,7 @@
     dialog.addEventListener("close",()=>observer?.disconnect(),{once:true});
     const options=[];
     for (const [key,group] of sets) {
-      if (group.size < 2) continue;
+      if (group.size < 2 && !group.values().next().value.archived && !group.values().next().value.hair) continue;
       const sample=draft.map(slot=>group.get(slot.member)).find(Boolean);
       if(sample) options.push({key,name:localName(sample),sample,count:group.size});
     }

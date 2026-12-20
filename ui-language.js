@@ -133,6 +133,10 @@ const hasuCostumeNames = {
   "ライブ衣装11_上着なし": "라이브의상11 (겉옷 미착용)",
 };
 function localName(item) {
+  if (item.hair) {
+    const suffix = {ko:"헤어",ja:"髪型",en:"Hair"}[language] || "헤어";
+    return localName({...item,hair:null}) + " · " + suffix + " " + item.hair;
+  }
   if(item.fesTitle) return localTitle(item.fesTitle);
   if (language === "ko" && item.source === "hasu") {
     return hasuCostumeNames[item.name] || item.name.replace(/^ライブ衣装/, "라이브의상");
