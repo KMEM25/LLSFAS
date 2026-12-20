@@ -89,7 +89,9 @@
     if(!renderer || !view.clientHeight || !view.clientWidth)return;
     renderer.setSize(view.clientWidth,view.clientHeight,false);
     camera.aspect=view.clientWidth/view.clientHeight;
-    camera.updateProjectionMatrix();reset();
+    // Mobile system overlays temporarily resize the canvas. Keep the orbit and target.
+    camera.updateProjectionMatrix();
+    draw();
   }
   const observer=new ResizeObserver(resize);
   window.addEventListener("orientationchange",()=>{
