@@ -34,11 +34,17 @@
   #closet-view canvas {width:100%;height:100%;touch-action:none;cursor:grab;display:block}
   #closet-view canvas:active{cursor:grabbing}
   #closet-tools{display:flex;flex-direction:column;align-items:stretch;align-self:center;gap:12px;background:#fffe;border:1px solid #c8d7f1;border-top:5px solid var(--accent);border-radius:16px;box-shadow:0 6px 24px #34447e16;margin:16px 22px 16px 0;padding:20px;max-height:calc(100% - 16px);overflow:auto}
-  #closet-tools button,#closet-close{font-weight:700;color:#2b4065;background:#fff;border:1px solid #b7c8e4;box-shadow:0 2px #b2bed4;border-radius:9px}
+  #closet-tools button,#closet-shot,#closet-close{font-weight:700;color:#2b4065;background:#fff;border:1px solid #b7c8e4;box-shadow:0 2px #b2bed4;border-radius:9px}
   #closet-tools #closet-costume{color:white;background:#e34b79;box-shadow:0 2px #ba3c63;border-color:#dc4572}
   #closet-person {font-size:clamp(18px,2.1vw,27px);line-height:1.2;overflow-wrap:anywhere}
   #closet-name{font-size:15px;display:block;margin-top:6px;overflow-wrap:anywhere}
   #closet-close{position:absolute;top:calc(12px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));z-index:2}
+  #closet-shot{position:absolute;z-index:2;top:calc(12px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));display:flex;align-items:center;gap:6px}
+  #closet-shot svg{width:19px;height:19px}
+  #closet:not(.portrait) #closet-tools{max-height:calc(100% - 80px);margin-block:68px 12px}
+  @media(max-height:620px){
+    #closet:not(.portrait) #closet-tools{max-height:calc(100% - 60px);margin-block:54px 6px}
+  }
   #closet-note{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:white;border-radius:12px;padding:14px;color:#293650}
   #closet-tip{position:absolute;bottom:5px;left:0;width:100%;text-align:center;font-size:13px;color:#55628b;pointer-events:none}
   #closet.portrait #closet-tools{margin:0 auto 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(98%,570px);padding:10px;gap:8px;max-height:40dvh}
@@ -46,7 +52,7 @@
   #closet.portrait #closet-name{display:inline;margin-left:10px}
   @media(max-height:620px),(max-width:600px){
     #closet-tools{margin:6px 8px 6px 0;padding:10px;gap:8px}
-    #closet-tools button,#closet-close,#library #open-closet{font-size:14px;padding:4px 9px;min-height:33px}
+    #closet-tools button,#closet-shot,#closet-close,#library #open-closet{font-size:14px;padding:4px 9px;min-height:33px}
     #closet-label{font-size:14px}
     #closet-tip{font-size:11px}
     #open-closet svg{width:17px;height:17px}
@@ -59,12 +65,54 @@
   $("song-preview").after(open);
   const modal=document.createElement("dialog");
   modal.id="closet";modal.setAttribute("aria-labelledby","closet-person");
-  modal.innerHTML=`<button id="closet-close"></button><div id="closet-view"><span id="closet-note" role="status"></span><span id="closet-tip"></span></div>
+  modal.innerHTML=`<button id="closet-close"></button>
+    <button id="closet-shot" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg><span></span></button>
+    <div id="closet-view"><span id="closet-note" role="status"></span><span id="closet-tip"></span></div>
     <div id="closet-tools"><div id="closet-label"><strong id="closet-person"></strong><span id="closet-name"></span></div>
     <button id="closet-member"></button><button id="closet-costume"></button>
     <button id="closet-direction"></button><button id="closet-reset"></button></div>`;
   document.body.append(modal);
   const view=$("closet-view"),note=$("closet-note");
+  const shot=$("closet-shot");
+  shot.onclick=async()=>{
+    if(!rig||!renderer||shot.disabled)return;
+    const token=version;
+    shot.disabled=true;
+    try{
+      const name=[$("closet-person"),$("closet-name")].map(n=>n.textContent.replace(/[\\/:*?"<>|\x00-\x1f]/g,"_")).join("_");
+      const canvas=document.createElement("canvas");
+      const source=renderer.domElement;
+      const w=canvas.width=source.width,h=canvas.height=source.height;
+      const ctx=canvas.getContext("2d");
+      // Rebuild only the CSS backdrop and floor shadow, never the dialog controls.
+      function ellipse(x,y,rx,ry,stops){
+        ctx.save();
+        ctx.translate(x,y);ctx.scale(rx,ry);
+        const gradient=ctx.createRadialGradient(0,0,0,0,0,1);
+        for(const [pos,color] of stops)gradient.addColorStop(pos,color);
+        ctx.fillStyle=gradient;
+        ctx.fillRect(-x/rx,-y/ry,w/rx,h/ry);
+        ctx.restore();
+      }
+      const box=modal.getBoundingClientRect(),area=view.getBoundingClientRect();
+      const sx=w/area.width,sy=h/area.height;
+      ellipse((box.left+box.width*.41-area.left)*sx,(box.top+box.height*.46-area.top)*sy,
+        Math.SQRT2*.59*box.width*sx,Math.SQRT2*.54*box.height*sy,[[.18,"#fff"],[.65,"#e8f2ff"],[1,"#dddff6"]]);
+      ellipse(.5*w,.92*h,.23*w,.03*h,[[0,"#6a799c33"],[1,"#6a799c00"]]);
+      renderer.render(world,camera);
+      ctx.drawImage(source,0,0);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+      if(!blob)throw Error("PNG capture failed");
+      const link=document.createElement("a");
+      link.href=URL.createObjectURL(blob);
+      link.download=name+"_"+Date.now()+".png";
+      modal.append(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    }catch(error){
+      console.warn(error);
+      alert(tx("스크린샷을 저장하지 못했습니다.","保存できませんでした。","Could not save screenshot."));
+    }finally{if(version===token)shot.disabled=false}
+  };
   const buttonName=()=>open.lastElementChild.textContent=tx("의상","衣装","Outfits");
   buttonName();
   new MutationObserver(buttonName).observe($("open-song-filters"),{childList:true,subtree:true});
@@ -124,6 +172,7 @@
   }
   async function load(){
     const token=++version;
+    shot.disabled=true;
     clear(rig);rig=null;draw();caption();
     note.hidden=false;note.textContent=tx("의상을 불러오는 중…","読み込み中…","Loading outfit…");
     let model;
@@ -147,7 +196,7 @@
       frame(root,!!actor.hasu);
       model.motion=await outfitIdle(T,root,actor,slot.member);
       if(token!==version)return clear(model);
-      rig=model;world.add(root);note.hidden=true;reset();
+      rig=model;world.add(root);note.hidden=true;reset();shot.disabled=false;
     }catch(error){
       clear(model);
       if(token!==version)return;
@@ -265,6 +314,7 @@
     opening=false;
     const m=members.get(previewSong?.default?.[0]?.member)||catalog.members[0];
     slot??={member:m.id,costume:m.costumes[0].id};
+    shot.lastElementChild.textContent=$("mv-snapshot").textContent;
     $("closet-close").textContent='‹ '+tx("곡 목록","楽曲一覧","Songs");
     $("closet-member").textContent=tx("멤버 선택","メンバー選択","Member");
     $("closet-costume").textContent=tx("의상 선택","衣装選択","Outfit");
