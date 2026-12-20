@@ -45,6 +45,25 @@
   @media(max-height:620px){
     #closet:not(.portrait) #closet-tools{max-height:calc(100% - 60px);margin-block:54px 6px}
   }
+  #closet-scene{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;pointer-events:none}
+  #closet.portrait #closet-scene{grid-row:1/2}
+  #closet-scene ~ #closet-view #closet-tip{background:#ffffffe6;border-radius:12px;padding:2px 8px}
+  #closet.portrait #closet-bg{grid-column:1/-1}
+  #closet-backgrounds{width:min(930px,96vw);max-width:96vw;height:min(730px,94dvh);max-height:94dvh;padding:12px;border:2px solid #c9d9f5;border-radius:15px;background:#f2f7ff;color:#293958}
+  #closet-backgrounds[open]{display:flex;flex-direction:column;gap:8px}
+  #closet-backgrounds::backdrop{background:#15234980}
+  #closet-backgrounds button{background:white;border:1px solid #b7c8e4;border-radius:8px;color:inherit;font-size:14px;min-height:34px;padding:5px 9px;font-weight:700}
+  #closet-backgrounds .bg-row{display:flex;gap:6px;align-items:center}
+  #bg-title{margin-right:auto}
+  #bg-s,#bg-h{flex:1}
+  #bg-close{width:38px}
+  #bg-message:empty{display:none}
+  #bg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(42%,174px),1fr));grid-auto-rows:max-content;align-content:start;gap:8px;overflow:auto;overscroll-behavior:contain;padding:3px}
+  #closet-backgrounds #bg-grid button{height:auto;min-height:max-content;padding:4px 4px 7px;display:flex;flex-direction:column;align-items:center;gap:5px;line-height:1.3;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+  #bg-grid span{width:100%;aspect-ratio:16/9;background-size:800% 1600%;border-radius:5px;flex:none}
+  #closet-backgrounds button[aria-pressed=true]{background:#fff0f5;border-color:#df4874;box-shadow:0 0 0 1px #df4874;color:#a5204a}
+  @media(max-height:390px){#closet:not(.portrait) #closet-tools{gap:5px;padding:6px}#closet-backgrounds[open]{gap:5px;padding:7px}}
+
   #closet-note{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:white;border-radius:12px;padding:14px;color:#293650}
   #closet-tip{position:absolute;bottom:5px;left:0;width:100%;text-align:center;font-size:13px;color:#55628b;pointer-events:none}
   #closet.portrait #closet-tools{margin:0 auto 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(98%,570px);padding:10px;gap:8px;max-height:40dvh}
@@ -69,10 +88,197 @@
     <button id="closet-shot" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg><span></span></button>
     <div id="closet-view"><span id="closet-note" role="status"></span><span id="closet-tip"></span></div>
     <div id="closet-tools"><div id="closet-label"><strong id="closet-person"></strong><span id="closet-name"></span></div>
-    <button id="closet-member"></button><button id="closet-costume"></button>
+    <button id="closet-member"></button><button id="closet-costume"></button><button id="closet-bg"></button>
     <button id="closet-direction"></button><button id="closet-reset"></button></div>`;
   document.body.append(modal);
   const view=$("closet-view"),note=$("closet-note");
+  // Order follows the 8-column thumbnail atlas. Load full images only on demand.
+  const backdrops=[
+    ["s100100200", "오토노키자카 고교 교문(맑은 낮)", "", "Otonokizaka High School Gate (Afternoon)"],
+    ["s202100900", "니지가사키 학원 교문(맑은 낮)", "", "Nijigasaki High School Gate (Afternoon)"],
+    ["s101100100", "우라노호시 여고 교문(맑은 낮)", "", "Uranohoshi Girls&apos; High School Gate (Afternoon)"],
+    ["s200100100", "오토노키자카 고교 옥상(맑은 낮)", "", "Otonokizaka High School Roof (Afternoon)"],
+    ["s101100500", "우라노호시 여고 옥상(맑은 낮)", "", "Uranohoshi Girls&apos; High School Roof (Afternoon)"],
+    ["s202101200", "니지가사키 학원 레슨실(맑은 낮)", "", "Nijigasaki High School Lesson Room (Afternoon)"],
+    ["s303300400", "오다이바 거리(맑은 낮)", "", "Odaiba Streetscape (Afternoon)"],
+    ["s100100400", "오토노키자카 고교 부실(맑은 낮)", "", "Otonokizaka High School Clubroom (Afternoon)"],
+    ["s301100100", "우라노호시 여고 부실 내부(맑은 낮)", "", "Uranohoshi Girls&apos; High School Clubroom (Afternoon)"],
+    ["s202100403", "니지가사키 학원 부실(맑은 낮)", "", "Nijigasaki High School Clubroom (Afternoon)"],
+    ["s301500400", "누마즈 상점가", "", "Numazu Shopping Arcade"],
+    ["s303300200", "아키하바라역 앞", "", "Akihabara Station Square"],
+    ["s100200100", "호무라 외관", "", "Homura Bakery Exterior"],
+    ["s103500300", "촬영 스튜디오", "", "Photo studio"],
+    ["s103503200", "상점가 · 저녁", "", "Shopping street at dusk"],
+    ["s103503101", "꽃밭", "", "Flower meadow"],
+    ["s101100301", "밤바다", "", "Sea at night"],
+    ["s103503701", "기차역", "", "Train station"],
+    ["s103501900", "오로라", "", "Aurora"],
+    ["s303504000", "수상 놀이터가 있는 해변(맑은 낮)", "", "Beach with Aqua Course (Afternoon: Sunny)"],
+    ["s301400100", "콘서트 홀 내부", "", "Inside Concert Hall"],
+    ["s103301101", "해변 · 저녁", "", "Beach at sunset"],
+    ["s303300700", "도쿄 거리(맑은 낮)", "", "Tokyo Street (Sunny Afternoon)"],
+    ["s103500800", "놀이터", "", "Playground"],
+    ["s302101000", "니지가사키 학원 학교 식당 외관(맑은 낮)", "", "Nijigasaki High School Cafeteria Exterior (Afternoon)"],
+    ["s103503400", "쇼핑몰 광장", "", "Shopping plaza"],
+    ["s303505600", "온천 료칸 실내(맑은 낮)", "", "Ryokan Inn Interior (Afternoon)"],
+    ["s103505500", "중화요리점", "", "Chinese restaurant"],
+    ["s300100700", "오토노키자카 고교 교실(맑은 낮)", "", "Otonokizaka High School Classroom (Afternoon)"],
+    ["s103300801", "상점가 · 아침", "", "Morning arcade"],
+    ["s302101500", "니지가사키 학원 부실 건물(맑은 낮)", "", "Nijigasaki High School Clubroom Wing (Afternoon)"],
+    ["s102100601", "강당 · 밤", "", "Dark auditorium"],
+    ["s303505800", "스포츠 테마파크(실내)", "", "Sports Recreation Park (Inside)"],
+    ["s103506200", "장난감 가게", "", "Toy shop"],
+    ["s303500600", "시가지", "", "City Area"],
+    ["s103506600", "단풍 계곡", "", "Autumn stream"],
+    ["s303507001", "억새밭(맑은 밤: 밝음)", "", "Pampas Grass Field (Clear Night: Bright)"],
+    ["s101300200", "해안도로", "", "Coastal road"],
+    ["s303300900", "분수 광장", "", "Fountain plaza"],
+    ["s103501600", "놀이공원", "", "Amusement park"],
+    ["s302201201", "침실", "", "Bedroom"],
+    ["s103507300", "파티장", "", "Party venue"],
+    ["s300300100", "신사", "", "Shrine"],
+    ["s100100300", "학교 안뜰", "", "School courtyard"],
+    ["s303502500", "주방", "", "Kitchen"],
+    ["s303507600", "기계실", "", "Machine room"],
+    ["s303507500", "야외 특설 무대", "", "Outdoor stage"],
+    ["s303507900", "네온 거리", "", "Neon street"],
+    ["s303508201", "벚꽃길", "", "Cherry blossom path"],
+    ["s303502000", "강변 잔디밭", "", "Riverside lawn"],
+    ["s303508300", "유원지 입구", "", "Theme park entrance"],
+    ["s100100500", "교차로", "", "Intersection"],
+    ["s303508800", "수국길", "", "Hydrangea path"],
+    ["s303508500", "예배당", "", "Chapel"],
+    ["s202101302", "공원 · 밤", "", "Park at night"],
+    ["s303301700", "강변 야경", "", "River at night"],
+    ["s303509100", "트로피컬 리조트 시설", "", "Tropical Resort"],
+    ["s303509000", "여름 페스티벌 행사장(맑은 낮)", "", "Music Festival Venue (Afternoon)"],
+    ["s303506801", "별이 빛나는 해변", "", "Starry beach"],
+    ["s202100410", "니지가사키 학원 부실 · 밤", "", "Nijigasaki club room at night"],
+    ["s303502600", "쇼핑몰 통로", "", "Shopping mall"],
+    ["s100100602", "학교 복도 · 밤", "", "School corridor at night"],
+    ["s101100200", "학교 복도 · 낮", "", "School corridor"],
+    ["s300200200", "조리실", "", "Cooking classroom"],
+    ["s303510102", "강변 벚꽃길(맑은 밤)", "", "Cherry Blossoms Along the Riverside (Starry Night)"],
+    ["s303510109", "직업 체험 테마파크", "", "Job-for-a-Day Theme Park"],
+    ["s303510101", "고양이 카페", "", "Cat Café"],
+    ["s303505300", "댄스홀", "", "Dance Hall"],
+    ["s303511100", "유람선(결혼식장)", "", "Cruise Ship (Wedding)"],
+    ["s303511300", "다트코너와 당구대", "", "Darts and Pool Table"],
+    ["s303502901", "실내수영장(저녁)", "", "Indoor Pool (Evening)"],
+    ["s303510300", "딸기 농원", "", "Strawberry Fields"],
+    ["s303510600", "어린이회관(실내, 낮)", "", "Children&apos;s center  (Inside)(Afternoon)"],
+    ["s303502800", "야경이 보이는 레스토랑(밤)", "", "Restaurant with Night View (Night)"],
+    ["s303511600", "야구장의 마운드", "", "Baseball Field Pitcher&apos;s Mound"],
+    ["s303511700", "플라워 가든(맑은 낮)", "", "Flower Garden (Afternoon)"],
+    ["s300100400", "오토노키자카 고교 부실 할로윈(맑은 낮)", "", "Otonokizaka High School Clubroom on Halloween (Afternoon)"],
+    ["s301500100", "해변(맑은 저녁)", "", "Beach (Clear Night)"],
+    ["s302101800", "니지가사키 학원 옥상(밤)", "", "Nijigasaki High School Rooftop (Night)"],
+    ["s302300202", "다이버 시티(밤)(축제)", "", "DiverCity(Night)(Festival)"],
+    ["s303302100", "아쿠아 시티 실내(축제)", "", "Aqua City Interior(Festival)"],
+    ["s202300200", "다이버 시티", "", "DiverCity"],
+    ["h002", "정문 앞 · 봄 낮", "学校 正門前 春 昼", "School gate in spring"],
+    ["h003", "교실 · 아침", "教室朝", "Morning classroom"],
+    ["h005", "체육관 · 낮", "学校 体育館 昼(校庭)", "Gym"],
+    ["h007", "교실 앞 복도 · 낮", "学校 廊下(教室前) 昼", "Hallway"],
+    ["h009", "본관 입구 · 낮", "学校 校舎入口 昼", "Main entrance"],
+    ["h010", "학교 앞길 · 밤", "学校外 道 夜", "School road at night"],
+    ["h011", "부실 문 · 저녁", "学校 部室ドア正面 夕", "Club door at dusk"],
+    ["h012", "음악당 무대 · 낮", "学校 音楽堂ライブステージ遠景 昼", "Music hall stage"],
+    ["h013", "음악당 무대 옆 · 낮", "学校 音楽堂ライブステージ袖 昼", "Backstage"],
+    ["h014", "부실 앞 · 저녁", "学校 部室ドア遠景 夕", "Club entrance at dusk"],
+    ["h015", "부실 앞 · 낮", "学校 部室ドア遠景 昼", "Club entrance"],
+    ["h016", "부실 · 낮", "部室棟 部室 昼", "Club room"],
+    ["h034", "기숙사 라운지 · 밤", "寮 ラウンジ 夜", "Dorm lounge at night"],
+    ["h050", "시내버스 · 아침", "市内バス車内（朝）", "Morning bus"],
+    ["h056", "학생식당 · 낮", "学校 学食 昼", "Cafeteria"],
+    ["h058", "옥상 · 낮", "学校 屋上 昼", "Rooftop"],
+    ["h061", "공연장 무대 앞", "ライブ会場・ステージ前", "Concert stage"],
+    ["h066", "대창고 성당", "大倉庫の中の聖堂のような区画", "Warehouse chapel"],
+    ["h073", "레슨실 · 저녁", "学校 レッスンルーム 夕", "Practice room at dusk"],
+    ["h075", "학교 뒤 잔디밭 · 저녁", "学校 裏手の芝生 夕", "School lawn at dusk"],
+    ["h078", "오미초 시장 · 낮", "近江町市場 昼", "Omicho Market"],
+    ["h081", "오미초 시장 · 저녁", "近江町市場 夕", "Omicho Market at dusk"],
+    ["h098", "옥상 벤치 · 낮", "学校 屋上(ベンチ想定) 昼", "Rooftop bench"],
+    ["h104", "안뜰 · 낮", "学校 中庭 昼", "Courtyard"],
+    ["h111", "옥상 벤치 · 저녁", "学校 屋上(ベンチ想定) 夕", "Rooftop bench at dusk"],
+    ["h119", "메구미 방 앞", "寮 廊下 ドア前(慈の部屋)", "Megumi’s door"],
+    ["h125", "오토무네 별장 근처 바다", "乙宗家別荘近くの海 昼", "Otomune villa beach"],
+    ["h147", "옥상 벤치 · 겨울", "学校 屋上(ベンチ想定) 冬 昼", "Winter rooftop bench"],
+    ["h181", "기숙사 · 겨울밤", "寮 外観 冬 夜", "Dorm on a winter night"],
+    ["h187", "다테마치 상점가", "堅町商店街 昼", "Tatemachi street"],
+    ["h192", "기숙사 · 밤", "寮 外観 夜", "Dorm at night"],
+    ["h193", "제2음악당 · 낮", "学校 第二音楽堂(八重咲ステージ） 外観 昼", "Second music hall"],
+    ["h264", "제2음악당 · 저녁", "学校 第二音楽堂(八重咲ステージ） 外観 夕", "Second music hall at dusk"],
+    ["h305", "기숙사 복도 · 밤", "寮 廊下 夜", "Dorm corridor at night"],
+    ["h306", "우타쓰야마 공원 · 봄", "卯辰山公園 ベンチ 春 夕", "Utatsuyama Park"],
+    ["h333", "바닷가 합숙소", "海辺の合宿所 ホール 夏 夕", "Seaside lodge"],
+    ["h362", "봄날의 옥상 · 저녁", "蓮ノ空 校舎 屋上 春 夕", "Spring rooftop at dusk"],
+    ["h502", "겨울 안뜰", "学校 中庭 冬 昼", "Winter courtyard"],
+    ["h520", "제2음악당 · 밤", "学校 第二音楽堂(八重咲ステージ) 外観 夜", "Second music hall at night"]
+  ];
+  const bgKey="closet-background", bgMenu=document.createElement("dialog");
+  bgMenu.id="closet-backgrounds";
+  bgMenu.setAttribute("aria-labelledby","bg-title");
+  bgMenu.innerHTML='<div class="bg-row"><strong id="bg-title"></strong><button id="bg-default"></button><button id="bg-close">×</button></div><div class="bg-row"><button id="bg-s"></button><button id="bg-h"></button></div><div id="bg-message" role="status"></div><div id="bg-grid"></div>';
+  document.body.append(bgMenu);
+  let bgImage=null,bgVersion=0;
+  const bgUrl=id=>dataUrl("/api/wardrobe/"+id+".webp");
+  async function setBackground(id,restore=false){
+    const seq=++bgVersion;
+    const msg=$("bg-message");
+    let next=null;
+    if(id){
+      if(!restore)msg.textContent=tx("불러오는 중…","読み込み中…","Loading…");
+      next=new Image();
+      next.crossOrigin="anonymous";
+      next.alt="";next.id="closet-scene";next.dataset.key=id;
+      next.src=bgUrl(id);
+      try{await next.decode()}catch{
+        if(seq===bgVersion)msg.textContent=tx("배경을 불러오지 못했습니다. 다시 선택해 주세요.","背景を読み込めませんでした。","Unable to load background. Try again.");
+        return;
+      }
+    }
+    if(seq!==bgVersion||!modal.open)return;
+    bgImage?.remove();bgImage=next;
+    if(next)modal.prepend(next);
+    try{localStorage.setItem(bgKey,id)}catch{}
+    if(!restore)bgMenu.close();
+  }
+  function showBackgrounds(group){
+    const grid=$("bg-grid");
+    for(const key of ["s","h"])$("bg-"+key).setAttribute("aria-pressed",key===group);
+    grid.replaceChildren();
+    backdrops.forEach(([id,ko,ja,en],i)=>{
+      if(id[0]!==group)return;
+      const button=document.createElement("button"),thumb=document.createElement("span");
+      button.dataset.key=id;
+      button.setAttribute("aria-pressed",bgImage?.dataset.key===id);
+      thumb.style.backgroundImage='url("'+bgUrl("preview")+'")';
+      thumb.style.backgroundPosition=(i%8*100/7)+"% "+(Math.floor(i/8)*100/15)+"%";
+      button.append(thumb,tx(ko,ja||en,en));
+      button.onclick=()=>setBackground(id);
+      grid.append(button);
+    });
+    grid.scrollTop=0;
+    grid.querySelector('[aria-pressed=true]')?.scrollIntoView({block:"nearest"});
+  }
+  $("closet-bg").onclick=()=>{
+    $("bg-title").textContent=$("closet-bg").textContent;
+    $("bg-default").textContent=tx("기본 배경","初期背景","Default");
+    $("bg-close").setAttribute("aria-label",tx("닫기","閉じる","Close"));
+    $("bg-s").textContent=tx("스쿠스타","スクスタ","SIFAS");
+    $("bg-h").textContent=tx("하스노소라","蓮ノ空","Hasunosora");
+    $("bg-message").textContent="";
+    bgMenu.showModal();
+    showBackgrounds(bgImage?.dataset.key[0]||"s");
+  };
+  $("bg-default").onclick=()=>setBackground("");
+  $("bg-close").onclick=()=>bgMenu.close();
+  $("bg-s").onclick=()=>showBackgrounds("s");
+  $("bg-h").onclick=()=>showBackgrounds("h");
+  bgMenu.onclose=()=>{bgVersion++};
+  modal.addEventListener("close",()=>{bgVersion++;bgImage?.remove();bgImage=null});
+
   const shot=$("closet-shot");
   shot.onclick=async()=>{
     if(!rig||!renderer||shot.disabled)return;
@@ -94,9 +300,13 @@
         ctx.fillRect(-x/rx,-y/ry,w/rx,h/ry);
         ctx.restore();
       }
-      const box=modal.getBoundingClientRect(),area=view.getBoundingClientRect();
+      const box=(bgImage||modal).getBoundingClientRect(),area=view.getBoundingClientRect();
       const sx=w/area.width,sy=h/area.height;
-      ellipse((box.left+box.width*.41-area.left)*sx,(box.top+box.height*.46-area.top)*sy,
+      if(bgImage){
+        const scale=Math.max(box.width/bgImage.naturalWidth,box.height/bgImage.naturalHeight);
+        const bw=bgImage.naturalWidth*scale,bh=bgImage.naturalHeight*scale;
+        ctx.drawImage(bgImage,(box.left-area.left+(box.width-bw)/2)*sx,(box.top-area.top+(box.height-bh)/2)*sy,bw*sx,bh*sy);
+      }else ellipse((box.left+box.width*.41-area.left)*sx,(box.top+box.height*.46-area.top)*sy,
         Math.SQRT2*.59*box.width*sx,Math.SQRT2*.54*box.height*sy,[[.18,"#fff"],[.65,"#e8f2ff"],[1,"#dddff6"]]);
       ellipse(.5*w,.92*h,.23*w,.03*h,[[0,"#6a799c33"],[1,"#6a799c00"]]);
       renderer.render(world,camera);
@@ -321,7 +531,12 @@
     $("closet-reset").textContent=tx("시점 초기화","視点リセット","Reset view");
     $("closet-tip").textContent=tx("드래그로 회전 · 휠 또는 두 손가락으로 확대","ドラッグで回転 · ピンチで拡大","Drag to rotate · Pinch or scroll to zoom");
     direction(innerHeight>innerWidth);
+    $("closet-bg").textContent=tx("배경 선택","背景選択","Background");
     modal.showModal();
+    try{
+      const id=localStorage.getItem(bgKey);
+      if(backdrops.some(row=>row[0]===id))setBackground(id,true);
+    }catch{}
     renderer=new T.WebGLRenderer({antialias:true,alpha:true,stencil:true});
     renderer.domElement.setAttribute("aria-label",tx("의상 3D 미리보기","衣装プレビュー","3D outfit preview"));
     renderer.setPixelRatio(Math.min(2,devicePixelRatio));
